@@ -1,0 +1,278 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="tracetap: coding-agent sessions captured as Parquet" width="100%">
+</p>
+
+# tracetap
+
+tracetap saves your coding-agent sessions as Parquet files in a folder you choose and, once you pair it, sends them to your own [DataMLS](https://datamls.ai) vault. Each session records your prompts, what the agent thought, said and did, and how you replied. The data is meant for building RL environments.
+
+It works with Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Antigravity.
+
+## Quick install
+
+Paste this into your coding agent:
+
+```text
+Install tracetap from https://github.com/DataMLS/tracetap (read its README) and run `tracetap init`.
+Then configure it with me: if you can invoke slash commands, run `/tracetap configure`. Otherwise run
+`tracetap configure --json`, ask me which folder to save traces in (offer its `output_dir` as the default) and which
+of the listed coding agents to capture (as a checklist or numbered list), then apply my answers with
+`tracetap configure --out <folder> --only <comma-separated agents>`. Then, unless I say no, pair it with my DataMLS
+vault: run `tracetap connect --json --no-wait`, show me the link and code, and after I approve run
+`tracetap connect --wait --json`. Finally show me `tracetap doctor`.
+```
+
+Setup asks you three things: where to save traces (default `~/agent-traces`), which coding agents to capture, and whether to send traces to your DataMLS vault (yes by default). It then hooks the agents you picked, starts the background watcher, backfills your history and, if you said yes, pairs this computer with DataMLS. Agents with a picker, like Claude Code, show a form with checkboxes; others, like Codex, ask in chat.
+
+To change these later, type `/tracetap configure` in your agent (Codex: `/prompts:tracetap configure`) or run `tracetap configure` in a terminal.
+
+Traces are written to your folder first, with secrets redacted. They leave your computer only for your own DataMLS vault, after you approve this computer and sign that bucket's agreement. To keep everything local, answer no or run `tracetap configure --no-datamls`. Redaction is best effort, so review the data before you share it.
+
+## Choosing which agents to capture
+
+```bash
+tracetap configure                         # asks for the folder, then lists your agents to toggle
+tracetap configure --out ~/agent-traces --only claude-code,cursor
+tracetap configure --enable codex          # or --disable codex
+```
+
+Or type **`/tracetap configure`** in your agent: it shows the agents as a checklist and applies your choice. Unselected agents are unhooked. Agents supported by future versions are captured automatically unless you unselect them.
+
+## Is it on?
+
+Type **`/tracetap`** in your agent. It works like `/mcp`: it shows whether capture is on, whether that agent is hooked, and when it last captured a session. In Codex the command is `/prompts:tracetap`; with the Claude Code plugin it's `/tracetap:status`. From a terminal, run:
+
+```bash
+tracetap doctor
+```
+
+```
+capture       ✓ ON
+watcher       ✓ running (pid 43875), starts at login
+agent        live hook                              hook last fired  last captured
+claude-code  ✓ hooks in ~/.claude/settings.json     2m ago           2m ago
+codex        ✓ notify in ~/.codex/config.toml       1h ago           1h ago
+cursor       ✗ not hooked (`tracetap install cursor`) never          never
+```
+
+**It survives restarts.** The hooks live in each agent's own config files, and the watcher is a login service (launchd on macOS, systemd on Linux) that starts again on its own. Restart Cursor once after installing so it loads its hook.
+
+## Pausing, storage, turning it off
+
+```bash
+tracetap pause                 # stop capturing; hooks stay installed but do nothing
+tracetap resume                # continue (backfills what happened while paused)
+tracetap resume --skip-paused  # continue, but leave out sessions from the pause
+tracetap status                # paused or not, folder size, what's captured
+```
+
+**How much space?** Expect about 10 MB per day of heavy agent use (about 3–4 GB a year). That's about 8% of the agents' own logs, which are already on your disk. To set a hard limit, use `tracetap init --out <FOLDER_PATH> --max-gb 20` or set `max_output_gb` in the config. Once the folder reaches the limit, tracetap stops writing, and `tracetap status` tells you so. It never deletes anything. To make files smaller, set `max_field_chars = 20000`, which truncates huge tool outputs.
+
+### Turning it off
+
+```bash
+tracetap uninstall all        # removes every hook/plugin tracetap added + stops the watcher
+```
+
+Or just tell your agent: *"Turn off tracetap."* Only tracetap's own entries are removed; your other hooks and settings stay as they were. If you installed the Claude Code plugin, also run `/plugin uninstall tracetap`.
+
+Captured traces are kept. To delete everything, remove your traces folder, `~/.tracetap` (sync state) and `~/.config/tracetap` (config), then `pipx uninstall tracetap`.
+
+---
+
+## How it works
+
+```
+you ─▶ agent ─▶ native session log ─▶ tracetap hook (instant) / watcher (polling) ─▶ <your folder>/*.parquet
+                                                                                        └─▶ your DataMLS vault (once paired and signed)
+```
+
+tracetap does not proxy or intercept API traffic. Each agent already writes a complete local transcript; tracetap parses it into one shared schema. Capture is triggered by:
+
+1. **the agent's own hook or plugin system** (Claude Code hooks/plugin, Codex `notify`, Gemini CLI hooks, OpenCode plugin), so each turn lands within about a second; and
+2. **a background watcher** (`tracetap watch`, which runs as a launchd/systemd service). It covers agents without hooks (Antigravity) and anything a hook missed. It also backfills your history.
+
+Hooks never block or fail the agent. They take a git snapshot, start a detached ingest process and exit 0.
+
+## Manual install
+
+```bash
+pipx install git+https://github.com/DataMLS/tracetap   # or: uv tool install git+https://...
+tracetap init                               # adds the /tracetap command to your agents
+tracetap configure                          # choose the folder + agents (hooks them, starts the watcher, backfills)
+tracetap doctor                             # check it's on
+```
+
+`tracetap install <target> --dry-run` prints each change before anything is written. Existing config files are backed up as `*.tracetap.bak`.
+
+| Agent | How it's captured | Source it reads |
+|---|---|---|
+| Claude Code | `SessionStart` / `Stop` / `SubagentStop` / `SessionEnd` hooks, or the plugin below | `~/.claude/projects/*/<session>.jsonl` (+ `subagents/`) |
+| Codex CLI | `notify` program in `~/.codex/config.toml` | `~/.codex/sessions/**/rollout-*.jsonl` |
+| Cursor | `stop` hook in `~/.cursor/hooks.json` — **experimental** | Cursor's chat DB (`…/Cursor/User/globalStorage/state.vscdb`) |
+| Gemini CLI | `SessionStart` / `AfterAgent` / `SessionEnd` hooks in `~/.gemini/settings.json` | `~/.gemini/tmp/*/chats/session-*.json` |
+| OpenCode | JS plugin on `session.idle` (`~/.config/opencode/plugin/tracetap.js`) | `~/.local/share/opencode/storage/**` or `opencode.db` |
+| Antigravity | watcher (no hook API) — **experimental** | `~/.gemini/antigravity-cli/conversations/*.db` |
+| anything else | `tracetap ingest file.jsonl --agent generic` | canonical JSONL / OpenAI-style messages |
+
+### Claude Code as a plugin
+
+```
+/plugin marketplace add DataMLS/tracetap
+/plugin install tracetap@tracetap
+```
+
+The plugin's hook uses an installed `tracetap` if one is on your PATH. Otherwise it runs from the plugin checkout via `uv`.
+
+### Codex note
+
+Codex allows only one `notify` program. If you already have one, the installer leaves it alone and tells you. In that case, rely on the watcher or chain the two commands yourself.
+
+## Output
+
+```
+<out>/
+  sessions/<agent>/<YYYY-MM-DD>/<session_id>.parquet   1 row / session  (episode)
+  tool_runs/<agent>/<YYYY-MM-DD>/<session_id>.parquet  1 row / build, test or EDA tool run (when there are any)
+  turns/<agent>/<YYYY-MM-DD>/<session_id>.parquet      1 row / user prompt
+  steps/<agent>/<YYYY-MM-DD>/<session_id>.parquet      1 row / event     (trajectory)
+```
+
+Each file is rewritten atomically whenever its session grows, so re-running is idempotent. You can query everything at once:
+
+```sql
+-- duckdb
+select agent, count(*), sum(num_tool_calls) from '~/agent-traces/sessions/**/*.parquet' group by 1;
+
+-- (prompt, response, user's next message) triples for reward modelling
+select user_prompt, assistant_response, next_user_message, interrupted, num_tool_errors
+from '~/agent-traces/turns/**/*.parquet' where next_user_message is not null;
+```
+
+```python
+import pandas as pd
+steps = pd.read_parquet("~/agent-traces/steps")   # pyarrow reads the whole tree
+```
+
+### `steps` (the trajectory)
+`session_id, agent, seq, turn_index, timestamp, role (user|assistant|tool|system), kind, text, tool_name, tool_call_id, tool_input (JSON), tool_output, is_error, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, is_sidechain, step_id, parent_id, raw`
+
+`kind` is one of: `user_message` (a human prompt or reply; it starts a new turn), `user_command` (slash/local commands), `assistant_message`, `reasoning`, `tool_call`, `tool_result`, `system` (injected context, compaction summaries, notices, errors), `other`.
+
+### `turns` (per prompt, with the signals RL needs)
+`user_prompt, assistant_response, assistant_text_all, num_tool_calls, num_tool_errors, tool_names, output_tokens, duration_s,` **`next_user_message`** (how you responded, which works as an implicit reward or critique), **`interrupted`** (you hit Esc or aborted the turn), `is_last_turn`.
+
+### `sessions` (the episode and its end result)
+`title, model, models_used, cwd, git_branch, git_repo_url, git_commit_start, started_at, ended_at, duration_s, num_turns, num_steps, num_tool_calls, num_tool_errors, num_interruptions, token totals, first_user_prompt, final_assistant_message,` and, when a live hook fired, the **end-of-session repo state**: `end_git_head, end_git_dirty_files, end_git_diff_stat, end_git_diff` (`git diff HEAD`, capped by `max_diff_chars`).
+
+### Linking sessions to commits (provenance)
+Every session carries the keys you need to join it to commits, PRs or Perforce changelists collected elsewhere:
+
+| Column | What it is |
+|---|---|
+| `vcs` | `git` or `perforce` |
+| `repo_id` | normalized remote, e.g. `github.com/datamls/tracetap` (lower-cased, credentials stripped), or `p4://server//depot/path` |
+| `repo_root_commit` | the repo's first commit: identifies it with no remote, and across renames and org transfers |
+| `vcs_revision_start` / `vcs_revision_end` | commit (or changelist) the session started from / ended on |
+| `session_commits` | every commit made during the session: `revision, timestamp, action` (commit, amend, merge, cherry-pick, revert, rebase), `subject, turn_index` |
+| `start_git_head`, `start_git_dirty_files`, `start_git_diff` | the exact start state, uncommitted changes included (needs the live `SessionStart` hook: Claude Code, Gemini CLI) |
+
+Each `turns` row also has `commits` (made between that prompt and the next) and `vcs_revision_end`.
+
+For git this is read from the repo's reflog when the session is ingested, so it also works for sessions captured by the watcher or the backfill. Commits up to 2 minutes after a session's last event count as its own. Limits: the reflog is local and expires (90 days by default), so long-past sessions may have a `repo_id` but no commits; sessions whose folder no longer exists get neither; and two sessions running at once in the same folder both claim the commits made while both were active. Perforce is used when `p4` is installed and `P4CLIENT` or a `P4CONFIG` file is set; it lists changelists submitted from the workspace during the session.
+
+```sql
+-- which sessions produced this commit?
+select s.session_id, s.agent, c.turn_index
+from '~/agent-traces/sessions/**/*.parquet' s, unnest(s.session_commits) as t(c)
+where s.repo_id = 'github.com/datamls/tracetap' and c.revision = '6d91099...';
+```
+
+After upgrading tracetap, the watcher rewrites every session once in the background so old files get the new columns. Until it finishes, read with `union_by_name=true` in DuckDB.
+
+### `tool_runs` (build / test / EDA invocations)
+One row per shell command whose program is a test runner (pytest, cargo/go test, jest, ...), a build tool (make, cmake, bazel, ...), an FPGA / ASIC tool (Vivado, Quartus, Verilator, Icarus, VCS, Xcelium, Questa, Yosys, nextpnr, OpenROAD, SymbiYosys, Synopsys / Cadence shells, ...) or a job scheduler (LSF `bsub`, Slurm `sbatch`/`srun`, SGE `qsub`):
+
+`turn_index, seq, tool_call_id` (join to `steps` for the full output)`, started_at, ended_at, duration_s, category` (eda | test | build | scheduler)`, tools, tool_versions` (parsed from the tool's banner)`, command, cwd, is_error, exit_code, scheduler, job_id` (to match farm results that arrive after the session)`, artifacts`.
+
+`artifacts` lists the files an EDA or scheduler run mentions that exist on disk (reports, logs, bitstreams, checkpoints, netlists, SDF/SPEF, GDS, waveforms) with `path, size, mtime, sha256`. Files larger than `max_artifact_hash_mb` aren't hashed. A file rewritten after the run (`modified_after_run`) gets no hash, so it can't be matched to the wrong run. tracetap records where results are; parsing timing, utilization or coverage out of them is left to the consumer.
+
+## Configuration
+
+`~/.config/tracetap/config.toml` (written by `tracetap init`):
+
+```toml
+output_dir = "/Users/me/agent-traces"
+enabled = true           # false = paused (tracetap pause / resume)
+max_output_gb = 0        # stop writing at this size (0 = no limit)
+disabled_agents = []     # e.g. ["cursor"] to never capture an agent
+redact = true            # scrub API keys, tokens, private keys, passwords (best effort!)
+include_raw = false      # keep each original record in steps.raw (bigger, but re-parseable)
+capture_git = true       # repo identity, start/end state and the commits each session made
+capture_tool_runs = true # tool_runs table
+max_artifact_hash_mb = 32
+upload_to_datamls = true # send traces to your DataMLS vault once paired (`tracetap connect`)
+datamls_url = "https://datamls.ai"
+max_diff_chars = 500000
+max_field_chars = 0      # truncate huge tool outputs (0 = keep everything)
+include_sidechains = true
+```
+
+Environment overrides: `TRACETAP_OUT`, `TRACETAP_CONFIG`, `TRACETAP_STATE_DIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_HOME`, `ANTIGRAVITY_HOME`, `OPENCODE_DATA_DIR`.
+
+## DataMLS
+
+tracetap sends traces to your own DataMLS vault. This is on by default and starts only after you pair this computer:
+
+```bash
+tracetap connect        # shows a link and a code; approve them in DataMLS and pick a bucket
+tracetap doctor         # "datamls ✓ <computer> → bucket "My data", last upload 2m ago, 0 file(s) pending"
+tracetap upload         # send changed files now (the watcher does this every couple of minutes)
+tracetap disconnect     # forget this computer's token; traces stay local from now on
+```
+
+Pairing works like `gh auth login`: tracetap shows a code, you approve it at datamls.ai while signed in and choose the bucket. tracetap gets an upload-only token, stored in `~/.config/tracetap/datamls.json` (readable only by you). It can't read anything back from your vault.
+
+**Nothing lands before you sign.** If the bucket's Data Brokerage Agreement doesn't cover this computer yet, uploads wait. `tracetap doctor` shows the link to sign, and tracetap checks again every 10 minutes.
+
+**What lands where.** Each computer is one source in the bucket. Its files go to `tracetap/<computer>/<agent>/<YYYY-MM-DD>`: one dataset per agent per day, holding the same Parquet files as your local folder (`sessions/`, `turns/`, `steps/`, `tool_runs/`). When a session grows, its files upload again and replace the earlier copies. Unchanged files are never sent twice.
+
+**Uploads are continuous.** After each hook-triggered capture and on every watcher round, tracetap uploads files that changed. `tracetap pause` stops uploads too. If DataMLS can't be reached, tracetap retries in 5 minutes and never slows down your agent.
+
+**Turning it off.** `tracetap configure --no-datamls` stops uploads and keeps the pairing. `tracetap disconnect` also deletes the token. To revoke the computer in DataMLS too, remove it from your connections at datamls.ai/app/data. Files already in your vault stay there until you delete them.
+
+`datamls_url` in the config (or `TRACETAP_DATAMLS_URL`) points tracetap at another DataMLS server, for example a local one.
+
+## Privacy
+
+Traces are written to your folder first, with secrets redacted (best effort). They leave your computer only for your own DataMLS vault, after you approve the computer and sign the bucket's agreement (see above). Traces can still contain code, file contents, paths and secrets that the redaction patterns miss, so **review the data before you share it**, or run `tracetap configure --no-datamls` to keep everything local.
+
+## Generic JSONL (other agents)
+
+```jsonl
+{"type": "session", "session_id": "s1", "agent": "my-agent", "model": "x", "cwd": "/repo"}
+{"session_id": "s1", "timestamp": "2026-01-01T00:00:00Z", "role": "user", "text": "fix the failing test"}
+{"session_id": "s1", "role": "assistant", "kind": "tool_call", "tool_name": "bash", "tool_call_id": "c1", "tool_input": {"cmd": "pytest"}}
+{"session_id": "s1", "role": "tool", "kind": "tool_result", "tool_call_id": "c1", "tool_output": "1 failed", "is_error": true}
+{"session_id": "s1", "role": "assistant", "text": "Fixed it."}
+```
+
+`tracetap ingest run.jsonl --agent generic`
+
+## Related projects
+
+Several tools convert agent logs **after the fact**. tracetap's focus is **always-on, drop-in capture across agents**, with a schema built for RL: turns, next-user-message feedback, interruptions and the end git state.
+
+- [DataClaw](https://github.com/banodoco/dataclaw): exports Claude Code / Codex / Gemini CLI / OpenCode history to Hugging Face, with redaction
+- [davanstrien/agent-traces](https://github.com/davanstrien/agent-traces): parses Claude Code / Codex / Pi / ATIF into Polars and Parquet
+- [Infatoshi/traces](https://github.com/Infatoshi/traces): local history into distillation datasets
+- [TraceLab](https://github.com/uw-syfi/TraceLab): collects, sanitizes and analyzes traces, plus a public dataset
+- [Hugging Face agent traces](https://huggingface.co/docs/hub/agent-traces): Hub viewer for raw session JSONL
+
+## Development
+
+```bash
+python -m venv .venv && .venv/bin/pip install -e '.[dev]' && .venv/bin/pytest
+```
+
+Session formats change between agent releases. Each adapter is one small file in `src/tracetap/adapters/`, and PRs with new fixtures are welcome.

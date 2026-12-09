@@ -1,0 +1,2 @@
+# ~/.codex/config.toml  (top-level key, before any [table])
+notify = ["tracetap", "hook", "codex"]

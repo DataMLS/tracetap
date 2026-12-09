@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="t d">
+  <title id="t">tracetap</title>
+  <desc id="d">Coding-agent sessions from Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Antigravity flow through tracetap into sessions, turns and steps Parquet tables.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0A0F1F"/>
+      <stop offset="1" stop-color="#121A36"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.72" cy="0.5" r="0.55">
+      <stop offset="0" stop-color="#2DD4BF" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#2DD4BF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5EEAD4"/>
+      <stop offset="1" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#818CF8" stop-opacity="0.15"/>
+      <stop offset="1" stop-color="#5EEAD4" stop-opacity="0.9"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1.1" fill="#FFFFFF" fill-opacity="0.05"/>
+    </pattern>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="400" rx="18" fill="url(#bg)"/>
+  <rect width="1280" height="400" rx="18" fill="url(#dots)"/>
+  <rect width="1280" height="400" rx="18" fill="url(#glow)"/>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif">
+    <!-- wordmark -->
+    <text x="72" y="168" font-size="76" font-weight="800" letter-spacing="-2" fill="#F8FAFC">trace<tspan fill="url(#accent)">tap</tspan></text>
+    <text x="74" y="214" font-size="23" font-weight="500" fill="#CBD5E1">Every coding-agent session, captured as Parquet</text>
+    <text x="74" y="244" font-size="23" font-weight="500" fill="#CBD5E1">for RL environments, reward models and evals.</text>
+
+    <!-- feature chips -->
+    <g font-size="14" font-weight="600" fill="#A5B4FC">
+      <rect x="72" y="282" width="118" height="32" rx="16" fill="#1E2547" stroke="#334155"/>
+      <text x="131" y="303" text-anchor="middle">stays local</text>
+      <rect x="200" y="282" width="138" height="32" rx="16" fill="#1E2547" stroke="#334155"/>
+      <text x="269" y="303" text-anchor="middle">secrets redacted</text>
+      <rect x="348" y="282" width="164" height="32" rx="16" fill="#1E2547" stroke="#334155"/>
+      <text x="430" y="303" text-anchor="middle">one-prompt install</text>
+    </g>
+
+    <!-- agents -->
+    <g font-size="14.5" font-weight="600" fill="#E2E8F0">
+      <rect x="640" y="62"  width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
+      <text x="715" y="84"  text-anchor="middle">Claude Code</text>
+      <rect x="640" y="108" width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
+      <text x="715" y="130" text-anchor="middle">Codex</text>
+      <rect x="640" y="154" width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
+      <text x="715" y="176" text-anchor="middle">Cursor</text>
+      <rect x="640" y="200" width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
+      <text x="715" y="222" text-anchor="middle">Gemini CLI</text>
+      <rect x="640" y="246" width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
+      <text x="715" y="268" text-anchor="middle">OpenCode</text>
+      <rect x="640" y="292" width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
+      <text x="715" y="314" text-anchor="middle">Antigravity</text>
+    </g>
+
+    <!-- converging flows -->
+    <g fill="none" stroke="url(#flow)" stroke-width="2" stroke-linecap="round">
+      <path d="M790 79  C 850 79,  850 194, 902 194"/>
+      <path d="M790 125 C 850 125, 850 194, 902 194"/>
+      <path d="M790 171 C 850 171, 850 194, 902 194"/>
+      <path d="M790 217 C 850 217, 850 194, 902 194"/>
+      <path d="M790 263 C 850 263, 850 194, 902 194"/>
+      <path d="M790 309 C 850 309, 850 194, 902 194"/>
+    </g>
+
+    <!-- tap node -->
+    <circle cx="940" cy="194" r="44" fill="#5EEAD4" fill-opacity="0.25" filter="url(#soft)"/>
+    <circle cx="940" cy="194" r="38" fill="#0E1530" stroke="url(#accent)" stroke-width="2.5"/>
+    <path d="M940 172 C 940 172, 925 190, 925 200 a15 15 0 0 0 30 0 C 955 190, 940 172, 940 172 Z" fill="url(#accent)"/>
+
+    <!-- out flows -->
+    <g fill="none" stroke="#5EEAD4" stroke-opacity="0.85" stroke-width="2" stroke-linecap="round">
+      <path d="M978 194 C 1010 194, 1010 112, 1040 112"/>
+      <path d="M978 194 L 1040 194"/>
+      <path d="M978 194 C 1010 194, 1010 276, 1040 276"/>
+    </g>
+
+    <!-- parquet tables -->
+    <g>
+      <rect x="1040" y="84" width="168" height="56" rx="10" fill="#131B38" stroke="#2DD4BF" stroke-opacity="0.55"/>
+      <text x="1056" y="108" font-size="15" font-weight="700" fill="#F1F5F9">sessions</text>
+      <text x="1056" y="127" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#5EEAD4">.parquet</text>
+      <rect x="1146" y="98"  width="48" height="5" rx="2.5" fill="#334155"/>
+      <rect x="1146" y="108" width="36" height="5" rx="2.5" fill="#334155"/>
+      <rect x="1146" y="118" width="42" height="5" rx="2.5" fill="#334155"/>
+
+      <rect x="1040" y="166" width="168" height="56" rx="10" fill="#131B38" stroke="#2DD4BF" stroke-opacity="0.55"/>
+      <text x="1056" y="190" font-size="15" font-weight="700" fill="#F1F5F9">turns</text>
+      <text x="1056" y="209" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#5EEAD4">.parquet</text>
+      <rect x="1146" y="180" width="40" height="5" rx="2.5" fill="#334155"/>
+      <rect x="1146" y="190" width="48" height="5" rx="2.5" fill="#334155"/>
+      <rect x="1146" y="200" width="30" height="5" rx="2.5" fill="#334155"/>
+
+      <rect x="1040" y="248" width="168" height="56" rx="10" fill="#131B38" stroke="#2DD4BF" stroke-opacity="0.55"/>
+      <text x="1056" y="272" font-size="15" font-weight="700" fill="#F1F5F9">steps</text>
+      <text x="1056" y="291" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#5EEAD4">.parquet</text>
+      <rect x="1146" y="262" width="46" height="5" rx="2.5" fill="#334155"/>
+      <rect x="1146" y="272" width="34" height="5" rx="2.5" fill="#334155"/>
+      <rect x="1146" y="282" width="48" height="5" rx="2.5" fill="#334155"/>
+    </g>
+
+    <!-- footer caption -->
+    <text x="1208" y="360" text-anchor="end" font-size="13" fill="#64748B">prompts · reasoning · tool calls · results · your feedback · final repo state</text>
+  </g>
+</svg>

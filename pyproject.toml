@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tracetap"
+version = "0.1.1"
+description = "Drop-in trace capture for coding agents (Claude Code, Codex, Gemini CLI, OpenCode, Antigravity) -> Parquet, for RL environment building."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["pyarrow>=15"]
+keywords = ["agents", "traces", "parquet", "rl", "claude-code", "codex", "opencode", "gemini-cli", "antigravity"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+tracetap = "tracetap.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tracetap"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

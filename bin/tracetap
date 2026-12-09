@@ -1,0 +1,15 @@
+#!/usr/bin/env sh
+# Shim used by the Claude Code plugin (hooks + /tracetap:status). Prefers an installed `tracetap`; otherwise runs
+# from the plugin checkout via `uv` (which provides pyarrow). Never fails the agent.
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if command -v tracetap >/dev/null 2>&1; then
+  exec tracetap "$@"
+elif command -v uv >/dev/null 2>&1; then
+  exec uv run --quiet --no-project --with pyarrow --with-editable "$ROOT" python -m tracetap "$@"
+elif python3 -c "import pyarrow" >/dev/null 2>&1; then
+  PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m tracetap "$@"
+else
+  mkdir -p "$HOME/.tracetap"
+  echo "$(date) tracetap: install tracetap (pipx install git+https://github.com/DataMLS/tracetap) or uv" >> "$HOME/.tracetap/tracetap.log"
+  exit 0
+fi
