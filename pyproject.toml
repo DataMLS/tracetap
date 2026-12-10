@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tracetap"
+version = "0.2.1"
+description = "Capture coding-agent sessions (Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Antigravity) as Parquet, and turn them into verified RL tasks."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["pyarrow>=15"]
+keywords = ["agents", "traces", "parquet", "rl", "claude-code", "codex", "opencode", "gemini-cli", "antigravity"]
+
+[project.urls]
+Homepage = "https://github.com/DataMLS/tracetap"
+Repository = "https://github.com/DataMLS/tracetap"
+Issues = "https://github.com/DataMLS/tracetap/issues"
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+s3 = ["boto3>=1.36"]  # optional: sync to your own S3 bucket (`tracetap configure --s3 ...`)
+
+[project.scripts]
+tracetap = "tracetap.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tracetap"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [".DS_Store", "**/.DS_Store", "examples/**/*.mp4", ".github"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

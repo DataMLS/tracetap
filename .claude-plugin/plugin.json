@@ -1,0 +1,9 @@
+{
+  "name": "tracetap",
+  "version": "0.1.1",
+  "description": "Capture every Claude Code session (prompts, thinking, tool calls, results, your replies, end git state) as Parquet for RL / eval datasets.",
+  "author": { "name": "Ayan Bandyopadhyay" },
+  "repository": "https://github.com/DataMLS/tracetap",
+  "license": "Apache-2.0",
+  "keywords": ["traces", "parquet", "rl", "dataset", "telemetry"]
+}

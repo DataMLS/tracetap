@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "SessionStart": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "tracetap hook gemini-cli", "timeout": 30 }] }],
+    "AfterAgent": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "tracetap hook gemini-cli", "timeout": 30 }] }],
+    "SessionEnd": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "tracetap hook gemini-cli", "timeout": 30 }] }]
+  }
+}

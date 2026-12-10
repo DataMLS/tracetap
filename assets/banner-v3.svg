@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="t d">
+  <title id="t">tracetap</title>
+  <desc id="d">Sessions from Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Antigravity flow through tracetap into Parquet traces, Harbor RL tasks and 3-tier QA.</desc>
+  <defs>
+    <radialGradient id="wash" cx="0.70" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#4F46E5" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#4F46E5" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="hexDots" width="6" height="6" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="2.1" fill="#4F46E5"/>
+    </pattern>
+    <linearGradient id="in" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#CBD5E1"/>
+      <stop offset="1" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="out" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#6366F1"/>
+      <stop offset="1" stop-color="#A5B4FC"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1279" height="399" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <rect x="1" y="1" width="1278" height="398" rx="16" fill="url(#wash)"/>
+
+  <g font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <!-- Left: name and one sentence -->
+    <rect x="64" y="96" width="186" height="28" rx="14" fill="#EEF2FF" stroke="#C7D2FE"/>
+    <circle cx="80" cy="110" r="4" fill="#4F46E5"/>
+    <text x="92" y="114.5" font-size="12" font-weight="600" fill="#312E81">by DataMLS · Apache 2.0</text>
+    <text x="62" y="206" font-family="'Newsreader', Georgia, 'Times New Roman', serif" font-size="84" font-weight="600" letter-spacing="-2" fill="#0F172A">trace<tspan fill="#4F46E5">tap</tspan></text>
+    <text x="66" y="254" font-size="21" font-weight="500" fill="#334155">Your coding-agent sessions, captured as Parquet</text>
+    <text x="66" y="284" font-size="21" font-weight="500" fill="#64748B">and turned into verified RL tasks.</text>
+
+    <!-- Wires: agents into the hub, the hub out to what it makes -->
+    <g fill="none" stroke-width="1.6" stroke-linecap="round">
+      <path d="M736,85 C798,85 770,200 832,200" stroke="url(#in)"/>
+      <path d="M736,131 C798,131 770,200 832,200" stroke="url(#in)"/>
+      <path d="M736,177 C798,177 770,200 832,200" stroke="url(#in)"/>
+      <path d="M736,223 C798,223 770,200 832,200" stroke="url(#in)"/>
+      <path d="M736,269 C798,269 770,200 832,200" stroke="url(#in)"/>
+      <path d="M736,315 C798,315 770,200 832,200" stroke="url(#in)"/>
+      <path d="M916,200 C960,200 948,114 992,114" stroke="url(#out)"/>
+      <path d="M916,200 C960,200 948,200 992,200" stroke="url(#out)"/>
+      <path d="M916,200 C960,200 948,286 992,286" stroke="url(#out)"/>
+    </g>
+
+    <!-- Agents -->
+    <rect x="596" y="67" width="140" height="36" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="666" y="90" font-size="14" font-weight="600" fill="#0F172A" text-anchor="middle">Claude Code</text>
+    <rect x="596" y="113" width="140" height="36" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="666" y="136" font-size="14" font-weight="600" fill="#0F172A" text-anchor="middle">Codex</text>
+    <rect x="596" y="159" width="140" height="36" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="666" y="182" font-size="14" font-weight="600" fill="#0F172A" text-anchor="middle">Cursor</text>
+    <rect x="596" y="205" width="140" height="36" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="666" y="228" font-size="14" font-weight="600" fill="#0F172A" text-anchor="middle">Gemini CLI</text>
+    <rect x="596" y="251" width="140" height="36" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="666" y="274" font-size="14" font-weight="600" fill="#0F172A" text-anchor="middle">OpenCode</text>
+    <rect x="596" y="297" width="140" height="36" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="666" y="320" font-size="14" font-weight="600" fill="#0F172A" text-anchor="middle">Antigravity</text>
+
+    <!-- Hub -->
+    <circle cx="874" cy="200" r="42" fill="#FFFFFF" stroke="#4F46E5" stroke-width="2"/>
+    <g transform="translate(858 184)">
+      <polygon points="16,1.5 29,9 29,23 16,30.5 3,23 3,9" fill="url(#hexDots)"/>
+      <polygon points="16,1.5 29,9 16,16.5 3,9" fill="#818CF8"/>
+    </g>
+
+    <!-- What comes out -->
+    <rect x="992" y="81" width="250" height="66" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="1010" y="109" font-size="16" font-weight="700" fill="#0F172A">Traces</text>
+    <text x="1010" y="129" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#4F46E5">sessions · steps · tool_runs</text>
+    <rect x="992" y="167" width="250" height="66" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+    <text x="1010" y="195" font-size="16" font-weight="700" fill="#0F172A">RL tasks</text>
+    <text x="1010" y="215" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#4F46E5">Harbor bundles · sealed .git</text>
+    <rect x="992" y="253" width="250" height="66" rx="12" fill="#ECFDF5" stroke="#A7F3D0"/>
+    <text x="1010" y="281" font-size="16" font-weight="700" fill="#065F46">3-tier QA</text>
+    <text x="1010" y="301" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#047857">replay · audit · mutants</text>
+  </g>
+</svg>
