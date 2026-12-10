@@ -96,6 +96,34 @@ Tasks use SWE-bench's field names (`instance_id`, `repo`, `base_commit`, `proble
 
 Tasks are written inside your traces folder, so they sync only where your traces sync.
 
+### Replay
+
+```bash
+tracetap tasks replay --only INSTANCE_ID
+tracetap tasks replay --container --timeout 600 --yes
+```
+
+Replay prints the recorded shell commands and asks before running them. Noninteractive runs require `--yes`. By default it clones `environment.repo_root` into temporary directories and runs Bash with your local tools and permissions. Review the commands first. A temporary clone protects the starting checkout from replay's git operations, but shell commands can still access your computer. Replay skips farm submissions and redacted patches, reports missing tools, and allows 1,800 seconds per command by default.
+
+The start control applies `start_diff` to `base_commit`. Every target check must fail and every regression check must pass. The oracle-assisted control starts fresh, applies the reference patch, and expects every check to pass. `quality.replay` records the verdict, exit codes, timings, measurements and output tails. Use `--container` to run the Harbor scripts with Docker or Podman. The image needs the project's tools and access to its repository.
+
+### Metrics
+
+Each check's `metrics.start` and `metrics.end` come from its first failing and last passing output. An empty object means no measurement was available. Parsers recognize Vivado timing, Yosys cell counts and pytest, Cargo and Go test summaries. A timing check can carry a `pass_if` goal of WNS ≥ 0 ns and a `reward.shaped` entry with both observed values. Replay grades the command's exit code.
+
+### Feedback for a judge
+
+The `judge` block gives a downstream judge low-trust signals from interruptions, corrections, commits and the last tool result. Its rubric quotes follow-up requirements, corrections and approvals with their turn numbers. These are heuristics. tracetap makes no LLM calls and keeps the reward independent of this feedback.
+
+### Task QA
+
+```bash
+tracetap tasks qa
+tracetap tasks qa --replay --yes
+```
+
+QA audits the exported prompt, checks, tool requirements and available controls. It prints findings with evidence, saves them under `quality.qa`, and writes one result per audited task to `tasks/qa.jsonl`. A failing audit exits with status 1. Plain QA runs no shell checks. Requesting replay also runs each solved target check a second time and flags a changed pass/fail result as flaky. Rebuilding tasks keeps replay and QA results while the task content matches.
+
 ## Pausing, storage, turning it off
 
 ```bash

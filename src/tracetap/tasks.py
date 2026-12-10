@@ -1,4 +1,4 @@
-"""`tracetap tasks`: turn captured sessions into RL tasks (version 1).
+"""`tracetap tasks`: turn captured sessions into RL tasks (version 2).
 
     tracetap tasks                      # list the sessions that qualify and write them under <traces>/tasks/
     tracetap tasks --explain            # also say why the others don't
@@ -34,8 +34,7 @@ command objects, not test names. Also:
 - `quality.possible_leak`: the prompt contains a line of the fix.
 - `quality.patch_redacted`: tracetap redacted a secret inside the diff, so the reference patch may not apply.
 
-Not in version 1 (see README): replaying each task in a container to prove the start state fails and the
-reference patch passes; LLM-written problem statements; reward models from feedback.
+Replay and QA are explicit CLI subcommands. Building tasks never executes their commands.
 """
 
 from __future__ import annotations
@@ -48,14 +47,14 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
-from . import config, schema
+from . import config, metrics, schema
 from .redact import _R as REDACTED
 
 TOOL_RE = re.compile(r"[A-Za-z0-9._@+-]+")
 
 
-def _read(path: Path) -> list[dict]:
-    return pq.read_table(path).to_pylist() if path.is_file() else []
+def _read(path: Path, columns=None) -> list[dict]:
+    return pq.read_table(path, columns=columns).to_pylist() if path.is_file() else []
 
 
 def _failed(r: dict) -> bool:
@@ -64,7 +63,9 @@ def _failed(r: dict) -> bool:
 
 def _check(r: dict) -> dict:
     tools = [f"{v['tool']}@{v['version']}" if v.get("version") else v["tool"] for v in (r.get("tool_versions") or []) if v.get("tool")]
-    return {"cmd": r["command"], "category": r.get("category"), "tools": tools or list(r.get("tools") or [])}
+    versioned = {v["tool"] for v in r.get("tool_versions") or [] if v.get("tool")}
+    tools.extend(t for t in r.get("tools") or [] if t not in versioned)
+    return {"cmd": r["command"], "category": r.get("category"), "tools": tools}
 
 
 def _is_interrupt(text: str | None) -> bool:
@@ -84,7 +85,7 @@ def cut_off(runs: list[dict], turns: list[dict]) -> set[int]:
     return set(last.values())
 
 
-def checks(runs: list[dict], skip: set[int] | None = None) -> tuple[list[dict], list[dict]]:
+def checks(runs: list[dict], skip: set[int] | None = None, outputs: dict | None = None) -> tuple[list[dict], list[dict]]:
     """(FAIL_TO_PASS, PASS_TO_PASS) from a session's tool runs, in the order they first ran. `skip`: the `seq`
     of runs to leave out (cut_off)."""
     by_cmd: dict[str, list[dict]] = {}
@@ -92,12 +93,19 @@ def checks(runs: list[dict], skip: set[int] | None = None) -> tuple[list[dict], 
         if r.get("command") and (r.get("seq") or 0) not in (skip or ()):
             by_cmd.setdefault(r["command"].strip(), []).append(r)
     f2p, p2p = [], []
+    outputs = outputs or {}
     for cmd, rs in by_cmd.items():
         first_fail = next((i for i, r in enumerate(rs) if _failed(r)), None)
-        if first_fail is not None and any(not _failed(r) for r in rs[first_fail + 1:]):
-            f2p.append(_check(rs[-1]))
-        elif first_fail is None:
-            p2p.append(_check(rs[-1]))
+        last_pass = next((i for i in reversed(range(len(rs))) if not _failed(rs[i])), None)
+        if last_pass is None or (first_fail is not None and first_fail > last_pass):
+            continue
+        check = _check(rs[-1])
+        start = metrics.extract(cmd, outputs.get(rs[first_fail].get("tool_call_id"))) if first_fail is not None else {}
+        end = metrics.extract(cmd, outputs.get(rs[last_pass].get("tool_call_id")))
+        check["metrics"] = {"start": start, "end": end}
+        if "wns_ns" in end and end["wns_ns"] >= 0 and ("wns_ns" not in start or start["wns_ns"] < 0):
+            check["pass_if"] = {"metric": "wns_ns", "op": ">=", "value": 0}
+        (f2p if first_fail is not None else p2p).append(check)
     return f2p, p2p
 
 
@@ -112,7 +120,36 @@ def _leaks(prompt: str, patch: str) -> bool:
     return False
 
 
-def build(session: dict, turns: list[dict], runs: list[dict], day: str | None = None, file: str | None = None) -> tuple[dict | None, str]:
+def _judge(turns, session, steps, runs):
+    """These heuristics preserve weak feedback for a downstream judge."""
+    rubric = []
+    interrupted = False
+    seen_prompt = False
+    for turn in sorted(turns, key=lambda t: t.get("turn_index") or 0):
+        msg = (turn.get("user_prompt") or "").strip()
+        if msg and seen_prompt and not _is_interrupt(msg):
+            kind = None
+            if re.match(r"(nice|great|lgtm|thanks)\b", msg, re.I):
+                kind = "approval"
+            elif re.match(r"(keep|must|should)\b", msg, re.I):
+                kind = "requirement"
+            elif interrupted or re.match(r"(no|don't|don’t|actually|instead)\b", msg, re.I):
+                kind = "correction"
+            if kind:
+                rubric.append({"turn": turn["turn_index"], "text": msg, "kind": kind})
+        seen_prompt |= bool(msg)
+        interrupted = turn.get("interrupted") or _is_interrupt(msg)
+    last = next((s for s in reversed(steps) if s.get("kind") == "tool_result"), {})
+    last_run = next((r for r in reversed(runs) if r.get("tool_call_id") == last.get("tool_call_id")), {})
+    ended_with_error = bool(last.get("is_error")) or _failed(last_run if steps else (runs[-1] if runs else {}))
+    return {"trust": "low", "rubric": rubric, "signals": {
+        "interruptions": session.get("num_interruptions") or 0,
+        "corrections": sum(item["kind"] == "correction" for item in rubric),
+        "committed": bool(session.get("session_commits")), "ended_with_error": ended_with_error}}
+
+
+def build(session: dict, turns: list[dict], runs: list[dict], day: str | None = None, file: str | None = None,
+          steps: list[dict] | None = None) -> tuple[dict | None, str]:
     """(task, "") if the session qualifies, else (None, why not). `day` and `file`: where its trace files are
     (<table>/<agent>/<day>/<file>.parquet), so the task file sits beside them."""
     repo = session.get("repo_id") or session.get("git_repo_url")
@@ -123,7 +160,9 @@ def build(session: dict, turns: list[dict], runs: list[dict], day: str | None = 
         return None, "no repository or starting commit recorded"
     if not patch.strip() and not commits:
         return None, "it changed nothing (no final diff or commit)"
-    f2p, p2p = checks(runs, cut_off(runs, turns))
+    outputs = {s["tool_call_id"]: s.get("tool_output") for s in steps or []
+               if s.get("kind") == "tool_result" and s.get("tool_call_id")}
+    f2p, p2p = checks(runs, cut_off(runs, turns), outputs)
     if not f2p:
         return None, "no command failed and then passed (nothing to verify a solution with)"
     prompts = [t.get("user_prompt") for t in sorted(turns, key=lambda t: t.get("turn_index") or 0) if t.get("user_prompt")]
@@ -149,7 +188,11 @@ def build(session: dict, turns: list[dict], runs: list[dict], day: str | None = 
         "commits": [{"revision": c.get("revision"), "subject": c.get("subject")} for c in commits],
         "FAIL_TO_PASS": f2p,
         "PASS_TO_PASS": p2p,
-        "environment": {"requires": requires, "network": "package registries only", "history": "sealed (single commit)"},
+        "reward": {"type": "binary", "shaped": [
+            {"cmd": c["cmd"], "metric": "wns_ns", "start": c["metrics"]["start"]["wns_ns"], "end": c["metrics"]["end"]["wns_ns"]}
+            for c in f2p if c.get("pass_if") and "wns_ns" in c["metrics"]["start"]]},
+        "judge": _judge(turns, session, steps or [], runs),
+        "environment": {"repo_root": session.get("repo_root"), "requires": requires, "network": "package registries only", "history": "sealed (single commit)"},
         "feedback": {"interruptions": session.get("num_interruptions") or 0, "tool_errors": session.get("num_tool_errors") or 0,
                      "turns": session.get("num_turns") or 0, "committed": bool(commits)},
         "quality": {"tier": "fail_to_pass", "possible_leak": _leaks(statement, patch),
@@ -164,7 +207,11 @@ def collect(out: Path) -> tuple[list[dict], list[tuple[dict, str]]]:
     for sp in sorted((out / "sessions").glob("*/*/*.parquet")):
         rel = sp.relative_to(out / "sessions")
         for s in _read(sp):
-            t, why = build(s, _read(out / "turns" / rel), _read(out / "tool_runs" / rel), sp.parent.name, sp.stem)
+            runs = _read(out / "tool_runs" / rel)
+            steps = _read(out / "steps" / rel, ["kind", "tool_call_id", "tool_output", "is_error"]) if runs else []
+            t, why = build(s, _read(out / "turns" / rel), runs, sp.parent.name, sp.stem, steps)
+            if t:
+                _restore(out, t)
             (tasks.append(t) if t else skipped.append((s, why)))
     return tasks, skipped
 
@@ -185,7 +232,7 @@ def write_harbor(task: dict, root: Path) -> Path:
         f'# Made by tracetap from session {task["session_id"]} ({task["agent"]}).\n'
         f'version = "1.0"\n\n[metadata]\nsource = "tracetap"\nrepo = {json.dumps(task["repo"])}\n'
         f'base_commit = {json.dumps(task["base_commit"])}\nrequires = {json.dumps(req)}\n'
-        f'possible_leak = {str(task["quality"]["possible_leak"]).lower()}\nreplayed = false\n')
+        f'possible_leak = {str(task["quality"]["possible_leak"]).lower()}\nreplayed = {str(task["quality"]["replayed"]).lower()}\n')
     if task["start_diff"]:
         (d / "environment" / "start.diff").write_text(task["start_diff"])
     url = task["repo"] if "://" in task["repo"] else f"https://{task['repo']}.git"
@@ -199,7 +246,13 @@ def write_harbor(task: dict, root: Path) -> Path:
         + ("COPY start.diff /tmp/start.diff\nRUN git apply /tmp/start.diff\n" if task["start_diff"] else "")
         + 'RUN rm -rf .git && git init -q && git add -A && git -c user.name=task -c user.email=task@local commit -qm start\n')
     lines = ["#!/usr/bin/env bash", "# Reward 1 if every FAIL_TO_PASS and PASS_TO_PASS command passes, else 0.", "cd /app", "ok=1"]
-    for c in task["FAIL_TO_PASS"] + task["PASS_TO_PASS"]:
+    # Replay selects one check to record its own exit code and timeout.
+    checks = task["FAIL_TO_PASS"] + task["PASS_TO_PASS"]
+    lines.append('if [ "$#" -gt 0 ]; then\n  case "$1" in')
+    for i, c in enumerate(checks):
+        lines.append(f"    {i}) exec bash -c {_q(c['cmd'])} ;;")
+    lines.append("    *) exit 2 ;;\n  esac\nfi")
+    for c in checks:
         lines.append(f"bash -c {_q(c['cmd'])} || ok=0")
     lines += ["mkdir -p /logs/verifier", "echo $ok > /logs/verifier/reward.txt", '[ "$ok" = 1 ]']
     (d / "tests" / "test.sh").write_text("\n".join(lines) + "\n")
@@ -214,7 +267,38 @@ def task_path(out: Path, task: dict) -> Path:
     return out / "tasks" / re.sub(r"[^a-z0-9-]", "_", task["agent"] or "agent") / task["day"] / f"{task['file']}.json"
 
 
-def write(out: Path, tasks: list[dict]) -> Path:
+def for_review(out: Path) -> list[dict]:
+    """Review the exported task as received. Allow a first audit directly from traces."""
+    files = sorted((out / "tasks").glob("*/*/*.json"))
+    if not files and not (out / "tasks" / "tasks.jsonl").exists():
+        return collect(out)[0]
+    exported = []
+    for path in files:
+        task = json.loads(path.read_text())
+        # Exported JSON may have been edited. Keep writes inside its original folder.
+        if task_path(out, task) != path or not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9._-]*", task["instance_id"]):
+            raise ValueError(f"Invalid task location or instance_id in {path}")
+        exported.append(task)
+    return exported
+
+
+def _restore(out: Path, task: dict):
+    path = task_path(out, task)
+    if not path.is_file():
+        return
+    try:
+        old = json.loads(path.read_text())
+    except ValueError:
+        return
+    quality = old.get("quality", {}) if isinstance(old, dict) else {}
+    saved = {k: quality.pop(k) for k in ("replay", "qa") if k in quality}
+    replayed = quality.get("replayed", False)
+    quality["replayed"] = False
+    if old == task:
+        task["quality"].update(saved, replayed=replayed)
+
+
+def write(out: Path, tasks: list[dict], qa_report: bool = False) -> Path:
     """Write one file per task beside the traces (and tasks.jsonl), and remove task files of sessions that
     no longer qualify. Returns the tasks.jsonl path."""
     root = out / "tasks"
@@ -232,6 +316,10 @@ def write(out: Path, tasks: list[dict]) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     jsonl = root / "tasks.jsonl"
     jsonl.write_text("".join(json.dumps(t, default=str) + "\n" for t in tasks))
+    report = root / "qa.jsonl"
+    if qa_report or report.exists():
+        report.write_text("".join(json.dumps({"instance_id": t["instance_id"], **t["quality"]["qa"]}) + "\n"
+                                  for t in tasks if "qa" in t["quality"]))
     return jsonl
 
 
@@ -255,6 +343,6 @@ def run(out: Path | None = None, harbor: Path | None = None, explain: bool = Fal
         for t in tasks:
             write_harbor(t, harbor)
         print(f"Harbor task folders -> {harbor}")
-    if tasks:
+    if any(not t["quality"]["replayed"] for t in tasks):
         print("Not yet replayed: build each environment and check that the start fails and the reference patch passes.")
     return 0

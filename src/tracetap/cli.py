@@ -353,6 +353,33 @@ def cmd_tasks(args) -> int:
     from . import tasks
 
     p = lambda x: Path(x).expanduser() if x else None  # noqa: E731
+    if args.action:
+        from . import replay, taskqa
+
+        out = p(args.out) or config.load().out
+        try:
+            all_tasks = tasks.for_review(out)
+        except (ValueError, KeyError, OSError, TypeError) as exc:
+            print(f"Could not read exported tasks: {exc}")
+            return 1
+        selected = [t for t in all_tasks if not args.only or t["instance_id"] == args.only]
+        if args.only and not selected:
+            print(f"No task matches {args.only}")
+            return 1
+        if args.action == "replay" or args.replay:
+            if args.timeout <= 0:
+                print("--timeout must be positive")
+                return 1
+            if not replay.confirm(selected, args.yes):
+                return 1
+            for t in selected:
+                replay.record(t, args.timeout, args.container, args.action == "qa")
+        failed = False
+        if args.action == "qa":
+            for t in selected:
+                failed |= taskqa.record(t) == "fail"
+        tasks.write(out, all_tasks, qa_report=args.action == "qa")
+        return int(failed)
     return tasks.run(p(args.out), p(args.harbor), args.explain)
 
 
@@ -505,6 +532,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="traces folder (default: from the config)")
     p.add_argument("--harbor", help="also write Harbor / Terminal-Bench task folders here")
     p.add_argument("--explain", action="store_true", help="say why each other session doesn't qualify")
+    actions = p.add_subparsers(dest="action")
+    for action in ("replay", "qa"):
+        a = actions.add_parser(action, help="run paired controls" if action == "replay" else "audit task quality")
+        a.add_argument("--out", default=argparse.SUPPRESS, help="traces folder")
+        a.add_argument("--only", metavar="INSTANCE_ID")
+        a.add_argument("--yes", action="store_true", help="run the listed commands without prompting")
+        a.add_argument("--timeout", type=int, default=1800, help="seconds per command")
+        a.add_argument("--container", action="store_true", help="use Docker or Podman for replay")
+        if action == "qa":
+            a.add_argument("--replay", action="store_true", help="run controls and repeat solved target checks")
     p.set_defaults(fn=cmd_tasks)
 
     p = sub.add_parser("view", help="browse your traces in a local web page (only on this computer)")
