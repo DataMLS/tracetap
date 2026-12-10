@@ -349,6 +349,13 @@ def cmd_disconnect(args) -> int:
     return 0
 
 
+def cmd_tasks(args) -> int:
+    from . import tasks
+
+    p = lambda x: Path(x).expanduser() if x else None  # noqa: E731
+    return tasks.run(p(args.out), p(args.harbor), args.explain)
+
+
 def cmd_view(args) -> int:
     from . import viewer
 
@@ -493,6 +500,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--once", action="store_true")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_watch)
+
+    p = sub.add_parser("tasks", help="turn sessions into RL tasks (fail→pass checks from your tool runs)")
+    p.add_argument("--out", help="traces folder (default: from the config)")
+    p.add_argument("--harbor", help="also write Harbor / Terminal-Bench task folders here")
+    p.add_argument("--explain", action="store_true", help="say why each other session doesn't qualify")
+    p.set_defaults(fn=cmd_tasks)
 
     p = sub.add_parser("view", help="browse your traces in a local web page (only on this computer)")
     p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")

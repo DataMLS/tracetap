@@ -73,6 +73,29 @@ It only reads your Parquet files, and only you can open it:
 - It refuses requests that don't come from `localhost`.
 - It shows trace content as text, never as HTML.
 
+## Turning sessions into RL tasks
+
+```bash
+tracetap tasks                  # writes <traces>/tasks/<agent>/<day>/<session>.json and tasks/tasks.jsonl
+tracetap tasks --explain        # also says why the other sessions don't qualify
+tracetap tasks --harbor DIR     # also writes Harbor / Terminal-Bench task folders
+```
+
+A task is what SWE-bench-style pipelines build from pull requests: a repository at a starting commit, a request, and checks that failed before the change and pass after it. tracetap already has all three for your sessions, so a session becomes a task when:
+
+- its repository and starting commit are known (the start state is that commit plus your uncommitted changes);
+- it changed something;
+- at least one test, build or EDA command failed and the same command passed later (`FAIL_TO_PASS`). Commands that always passed are kept as `PASS_TO_PASS`. A command you cut off with Esc counts as neither.
+
+Tasks use SWE-bench's field names (`instance_id`, `repo`, `base_commit`, `problem_statement`, `patch`, `FAIL_TO_PASS`, `PASS_TO_PASS`), with commands in place of test names. Also:
+
+- The prompt is your first message only. Your later messages are kept as `followups`, outside the prompt, because they often describe the fix.
+- `environment.requires` lists the tools the checks need (for example `vivado@2024.2`). Licensed tools aren't bundled.
+- `quality` flags a prompt that contains part of the fix, and a diff in which tracetap redacted a secret.
+- The Harbor environment rebuilds the start state with its git history sealed, so the fix can't be read from `.git`.
+
+Tasks are written inside your traces folder, so they sync only where your traces sync.
+
 ## Pausing, storage, turning it off
 
 ```bash
