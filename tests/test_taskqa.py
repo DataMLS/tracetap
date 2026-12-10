@@ -83,7 +83,7 @@ def test_qa_flaky_controls(env, repo, capsys):
     report = json.loads((config.load().out / "tasks/qa.jsonl").read_text())
     assert report["verdict"] == "fail"
     assert any(f["code"] == "flaky" and f["evidence"] == cmd for f in report["findings"])
-    assert "gave different pass/fail results" in capsys.readouterr().out
+    assert "Flaky" in capsys.readouterr().out
 
 
 def test_qa_reads_the_exported_prompt(env):
