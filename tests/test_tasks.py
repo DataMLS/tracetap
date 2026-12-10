@@ -31,7 +31,8 @@ class Session:
         cfg = config.load()
         cfg.capture_git = False  # the tests set the repository state themselves
         meta = {"repo_id": "github.com/acme/lib", "start_git_head": "abc123", "end_git_diff": DIFF, **meta}
-        return store.write_session({"agent": "claude-code", "session_id": sid, "title": sid, "cwd": "/repo", **meta}, self.steps, cfg)
+        cwd = meta.get("repo_root") or "/repo"  # a session runs inside its repository
+        return store.write_session({"agent": "claude-code", "session_id": sid, "title": sid, "cwd": cwd, **meta}, self.steps, cfg)
 
 
 def _fixed_bug():
@@ -129,3 +130,27 @@ def test_harbor_folder(env, tmp_path):
     test = (d / "tests" / "test.sh").read_text()
     assert "bash -c 'pytest tests/test_mean.py' || ok=0" in test and "reward.txt" in test
     assert (d / "solution" / "solution.diff").read_text() == DIFF
+
+
+def test_core_commands_and_piped_results(env):
+    """Agents pipe test output and re-run with different plumbing: the check is the core command, and its result
+    comes from the tool's own summary, since a pipe hides the exit status."""
+    s = Session()
+    s.you("the parser tests fail on empty input")
+    s.run("cd pkg && bun test src/parse.test.ts 2>&1 | tail -n 12", " 3 pass\n 1 fail\n")  # the shell saw tail succeed
+    s.run("sed -i '' 's/a/b/' pkg/src/parse.ts && cd pkg && bun test src/parse.test.ts 2>&1 | grep -E 'pass|fail'", " 4 pass\n 0 fail\n")
+    s.run("cd pkg && bun test src/other.test.ts | tail -3", "running...")  # piped and no summary: unknown, left out
+    s.run("cd /somewhere/else && make test", "ok")  # outside the repository: can't be replayed
+    s.write(repo_root="/repo")
+    (t,), _ = tasks.collect(config.load().out)
+    assert [c["cmd"] for c in t["FAIL_TO_PASS"]] == ["cd pkg && bun test src/parse.test.ts"]
+    assert t["FAIL_TO_PASS"][0]["metrics"] == {"start": {"passed": 3, "failed": 1}, "end": {"passed": 4, "failed": 0}}
+    assert t["PASS_TO_PASS"] == []
+
+
+def test_split_checks():
+    one = lambda c: [(x["cwd"], x["cmd"], x["piped"]) for x in tasks.split_checks(c)]  # noqa: E731
+    assert one("cd fpga && vivado -mode batch -source impl.tcl") == [("fpga", "vivado -mode batch -source impl.tcl", False)]
+    assert one("pytest -q tests > out.txt 2>&1") == [(None, "pytest -q tests", False)]
+    assert one("git stash -q && cargo test -q -p rng 2>&1 | tail -4; cargo build") == [(None, "cargo test -q -p rng", True), (None, "cargo build", False)]
+    assert one("python3 - <<'EOF'\nprint('pytest')\nEOF") == []

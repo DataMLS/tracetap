@@ -74,7 +74,7 @@ def test_controls_roll_up(task, control, code, verdict):
 def test_qa_flaky_controls(env, repo, capsys):
     root, base, diff = repo
     s = Session()
-    cmd = "true || make; grep -qx after state && test ! -f ran && touch ran"
+    cmd = "make flaky"  # passes once on the solved state, then fails: it leaves a file behind
     s.you("Fix the state check so the file contains the intended value.")
     s.run(cmd, err=True)
     s.run(cmd)

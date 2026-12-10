@@ -41,13 +41,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shlex
 from pathlib import Path
 
 import pyarrow.parquet as pq
 
-from . import config, metrics, schema
+from . import config, metrics, schema, toolruns
 from .redact import _R as REDACTED
 
 TOOL_RE = re.compile(r"[A-Za-z0-9._@+-]+")
@@ -85,24 +86,136 @@ def cut_off(runs: list[dict], turns: list[dict]) -> set[int]:
     return set(last.values())
 
 
-def checks(runs: list[dict], skip: set[int] | None = None, outputs: dict | None = None) -> tuple[list[dict], list[dict]]:
-    """(FAIL_TO_PASS, PASS_TO_PASS) from a session's tool runs, in the order they first ran. `skip`: the `seq`
-    of runs to leave out (cut_off)."""
-    by_cmd: dict[str, list[dict]] = {}
-    for r in sorted(runs, key=lambda r: (r.get("seq") or 0)):
-        if r.get("command") and (r.get("seq") or 0) not in (skip or ()):
-            by_cmd.setdefault(r["command"].strip(), []).append(r)
-    f2p, p2p = [], []
-    outputs = outputs or {}
-    for cmd, rs in by_cmd.items():
-        first_fail = next((i for i, r in enumerate(rs) if _failed(r)), None)
-        last_pass = next((i for i in reversed(range(len(rs))) if not _failed(rs[i])), None)
-        if last_pass is None or (first_fail is not None and first_fail > last_pass):
+# Programs that only reshape another command's output. A check piped into one of these reports the filter's
+# exit status, not its own, so its result has to come from what it printed.
+_FILTERS = {"tail", "head", "grep", "egrep", "fgrep", "rg", "tee", "sort", "uniq", "wc", "cut", "sed", "awk", "cat", "less",
+            "more", "tr", "column", "jq", "nl", "fold", "xargs"}
+_CONTROL = {"&&", "||", ";", "&", "(", ")", ";;", "{", "}"}
+_REDIRECT = re.compile(r"^[<>&]*[<>][<>&]*$")
+
+
+def _strip_redirects(toks: list[str]) -> list[str]:
+    """Drop `2>&1`, `> file`, `2>/dev/null` and the like (shlex splits them into fd, operator, target)."""
+    out: list[str] = []
+    i = 0
+    while i < len(toks):
+        if _REDIRECT.match(toks[i]):
+            if out and out[-1].isdigit():
+                out.pop()  # the file descriptor before the operator
+            i += 2  # the operator and its target
             continue
-        check = _check(rs[-1])
-        start = metrics.extract(cmd, outputs.get(rs[first_fail].get("tool_call_id"))) if first_fail is not None else {}
-        end = metrics.extract(cmd, outputs.get(rs[last_pass].get("tool_call_id")))
-        check["metrics"] = {"start": start, "end": end}
+        out.append(toks[i])
+        i += 1
+    return out
+
+
+def split_checks(command: str) -> list[dict]:
+    """The test, build and EDA commands inside one shell line, each as its core command: no pipes into filters, no
+    redirections, with the directory a preceding `cd` put it in. Agents rarely run a check bare
+    (`cd pkg && cargo test 2>&1 | tail -40`), and rarely the same way twice; the core command is what stays the
+    same between runs, and what gives a meaningful exit status when it's replayed.
+
+    Each: {"cmd", "cwd" (or None), "piped" (its exit status was hidden by a pipe), "tools", "category"}."""
+    found: list[dict] = []
+    text = toolruns._HEREDOC.sub("", command).replace("\\\n", " ")
+    cwd = None
+    for line in text.splitlines():
+        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        lex.commenters = "#"
+        try:
+            toks = list(lex)
+        except ValueError:  # unbalanced quotes: not a line we can take apart
+            continue
+        pipelines: list[list[list[str]]] = [[[]]]
+        for t in toks:
+            if t in _CONTROL:
+                pipelines.append([[]])
+            elif t in ("|", "|&"):
+                pipelines[-1].append([])
+            else:
+                pipelines[-1][-1].append(t)
+        for stages in pipelines:
+            first = _strip_redirects(stages[0])
+            if not first:
+                continue
+            if first[0] == "cd" and len(stages) == 1:
+                if len(first) > 1:
+                    cwd = first[1] if first[1].startswith(("/", "~")) or not cwd else f"{cwd.rstrip('/')}/{first[1]}"
+                continue
+            core = shlex.join(first)
+            tools, sched = toolruns._classify(core)
+            if not tools or sched:
+                continue
+            later = [_strip_redirects(st) for st in stages[1:]]
+            found.append({"cmd": core, "cwd": cwd, "tools": list(dict.fromkeys(t for t, _ in tools)), "category": tools[0][1],
+                          "piped": bool(later), "filtered": bool(later) and all(st and st[0] in _FILTERS for st in later)})
+    return found
+
+
+def outcome(check: dict, alone: bool, output: str | None, failed: bool) -> tuple[str | None, dict]:
+    """("pass" | "fail" | None, metrics) for one check in one run. The tool's own summary decides when there is one
+    (`1 failed, 12 passed`, `WNS: -0.118 ns`); otherwise the shell's exit status, but only when a pipe didn't hide
+    it and the run held no other check. None: can't tell."""
+    m = metrics.extract(check["cmd"], output) if alone else {}
+    bad = sum(m.get(k) or 0 for k in ("failed", "errors", "packages_failed"))
+    good = sum(m.get(k) or 0 for k in ("passed", "packages_passed"))
+    if bad or ("wns_ns" in m and m["wns_ns"] < 0):
+        return "fail", m
+    if good or m.get("timing_met") or ("wns_ns" in m and m["wns_ns"] >= 0):
+        return "pass", m
+    if check["piped"]:
+        return None, m
+    if alone:
+        return ("fail" if failed else "pass"), m
+    return (None if failed else "pass"), m  # several checks in one failing run: which one failed isn't known
+
+
+def _place(cwd: str | None, session: dict) -> tuple[bool, str]:
+    """(usable, directory relative to the repository root) for a check that ran in `cwd` (from a `cd`, relative to
+    the session's folder). Not usable: it ran outside the repository, so it can't be replayed in a clone."""
+    root, start = session.get("repo_root"), session.get("cwd")
+    if not root:
+        return (not (cwd or "").startswith(("/", "~")), cwd or "")
+    here = Path(os.path.expanduser(cwd)) if cwd and cwd.startswith(("/", "~")) else Path(start or root) / (cwd or "")
+    try:
+        rel = Path(os.path.normpath(here)).relative_to(os.path.normpath(root)).as_posix()
+    except ValueError:
+        return False, ""
+    return True, "" if rel == "." else rel
+
+
+def checks(runs: list[dict], skip: set[int] | None = None, outputs: dict | None = None, session: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """(FAIL_TO_PASS, PASS_TO_PASS) from a session's tool runs, in the order they first ran. A check is a core
+    command (split_checks) in a directory. FAIL_TO_PASS: it failed, and passed the last time its result was known.
+    PASS_TO_PASS: it passed every time. `skip`: the `seq` of runs to leave out (cut_off)."""
+    outputs, session = outputs or {}, session or {}
+    seen: dict[tuple[str, str], dict] = {}
+    for r in sorted(runs, key=lambda r: (r.get("seq") or 0)):
+        if not r.get("command") or (r.get("seq") or 0) in (skip or ()):
+            continue
+        found = split_checks(r["command"])
+        for c in found:
+            ok, where = _place(c["cwd"], session)
+            if not ok:
+                continue
+            result, m = outcome(c, len(found) == 1, outputs.get(r.get("tool_call_id")), _failed(r))
+            if result is None:
+                continue
+            e = seen.setdefault((where, c["cmd"]), {"check": c, "where": where, "results": [], "versions": {}})
+            e["results"].append((result, m))
+            e["versions"].update({v["tool"]: v.get("version") for v in r.get("tool_versions") or [] if v.get("tool")})
+    f2p, p2p = [], []
+    for (where, cmd), e in seen.items():
+        results = [x for x, _ in e["results"]]
+        if results[-1] != "pass":
+            continue
+        first_fail = results.index("fail") if "fail" in results else None
+        start = e["results"][first_fail][1] if first_fail is not None else {}
+        end = e["results"][-1][1]
+        check = {"cmd": f"cd {shlex.quote(where)} && {cmd}" if where else cmd, "category": e["check"]["category"],
+                 "tools": [f"{t}@{e['versions'][t]}" if e["versions"].get(t) else t for t in e["check"]["tools"]],
+                 "metrics": {"start": start, "end": end}}
         if "wns_ns" in end and end["wns_ns"] >= 0 and ("wns_ns" not in start or start["wns_ns"] < 0):
             check["pass_if"] = {"metric": "wns_ns", "op": ">=", "value": 0}
         (f2p if first_fail is not None else p2p).append(check)
@@ -162,7 +275,7 @@ def build(session: dict, turns: list[dict], runs: list[dict], day: str | None = 
         return None, "it changed nothing (no final diff or commit)"
     outputs = {s["tool_call_id"]: s.get("tool_output") for s in steps or []
                if s.get("kind") == "tool_result" and s.get("tool_call_id")}
-    f2p, p2p = checks(runs, cut_off(runs, turns), outputs)
+    f2p, p2p = checks(runs, cut_off(runs, turns), outputs, session)
     if not f2p:
         return None, "no command failed and then passed (nothing to verify a solution with)"
     prompts = [t.get("user_prompt") for t in sorted(turns, key=lambda t: t.get("turn_index") or 0) if t.get("user_prompt")]

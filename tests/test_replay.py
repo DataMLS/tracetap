@@ -19,7 +19,8 @@ def repo(tmp_path):
 
     git("init", "-q")
     (root / "state").write_text("before\n")
-    git("add", "state")
+    (root / "Makefile").write_text("test:\n\tgrep -qx after state\nflaky:\n\tgrep -qx after state && test ! -f ran && touch ran\n")
+    git("add", "state", "Makefile")
     git("-c", "user.name=test", "-c", "user.email=test@local", "commit", "-qm", "base")
     base = git("rev-parse", "HEAD").strip()
     (root / "state").write_text("after\n")
@@ -119,9 +120,7 @@ def test_cli_consent_persistence_and_invalidation(env, repo, capsys, monkeypatch
     root, base, diff = repo
     s = Session()
     s.you("Repair the failing state check in the Makefile.")
-    cmd = "grep -qx after state # make test"
-    # Include a recognized build command in the captured shell expression.
-    cmd = "true || make; " + cmd
+    cmd = "make test"
     s.run(cmd, err=True)
     s.run(cmd)
     s.write(repo_root=str(root), start_git_head=base, end_git_diff=diff)

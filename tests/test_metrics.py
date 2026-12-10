@@ -48,3 +48,11 @@ def test_metrics_join_and_feedback(env):
         "interruptions": 1, "corrections": 2, "committed": False, "ended_with_error": True}
     assert [(r["turn"], r["kind"]) for r in judge["rubric"]] == [
         (1, "correction"), (2, "requirement"), (4, "correction"), (5, "approval")]
+
+
+def test_javascript_runners():
+    assert metrics.extract("bun test src/x.test.ts", "bun test v1.2\n\n 12 pass\n 1 fail\n 31 expect() calls\n") == {"passed": 12, "failed": 1}
+    assert metrics.extract("npx vitest run", " Test Files  1 failed | 3 passed (4)\n      Tests  1 failed | 12 passed (13)\n") == {"failed": 1, "passed": 12}
+    assert metrics.extract("npx jest", "Tests:       2 failed, 40 passed, 42 total\n") == {"failed": 2, "passed": 40}
+    assert metrics.extract("npm test -w api", "# tests 163\n# pass 152\n# fail 0\n") == {"passed": 152, "failed": 0}
+    assert metrics.extract("bun test", "error: script not found") == {}
