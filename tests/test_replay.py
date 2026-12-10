@@ -178,3 +178,23 @@ def test_a_session_that_commits_its_fix(env, repo):
         assert replay.replay(task, timeout=60)["verdict"] == "verified"
     finally:
         git("reset", "-q", "--hard", base)  # the fixture checks the checkout is as it was
+
+
+def test_resolve_classifies_checks_whose_result_the_trace_hides(env, repo):
+    """Agents chain their checks and trim the output (`make a | tail; make b | tail`), which hides which one
+    failed. Without --resolve the session doesn't qualify; with it each check runs on both states."""
+    root, base, diff = repo
+    s = Session()
+    s.you("Fix the test that checks the contents of the state file.")
+    s.run("make test 2>&1 | tail -3; test -s state 2>&1 | tail -1")
+    s.run("make test 2>&1 | tail -3; test -s state 2>&1 | tail -1")
+    s.write(repo_root=str(root), start_git_head=base, end_git_diff=diff)
+    out = config.load().out
+
+    found, skipped = tasks.collect(out)
+    assert not found and "--resolve" in skipped[0][1]
+
+    (task,), _ = tasks.collect(out, replay.resolve_checks)
+    assert [c["cmd"] for c in task["FAIL_TO_PASS"]] == ["make test"]
+    assert all(c["resolved_by"] == "replay" for c in task["FAIL_TO_PASS"] + task["PASS_TO_PASS"])
+    assert task["quality"]["checks_resolved_by_replay"] is True

@@ -351,10 +351,12 @@ def _broad_covers_narrow(broad_cmd: str, narrow_cmd: str) -> bool:
 
 
 def _classify_checks(runs: list[dict], skip: set[int] | None = None, outputs: dict | None = None,
-                     session: dict | None = None) -> tuple[list[dict], list[dict], list[dict]]:
-    """(FAIL_TO_PASS, PASS_TO_PASS, REGRESSIONS) from a session's tool runs."""
+                     session: dict | None = None, hidden: list[dict] | None = None) -> tuple[list[dict], list[dict], list[dict]]:
+    """(FAIL_TO_PASS, PASS_TO_PASS, REGRESSIONS) from a session's tool runs. `hidden`, when given, collects the
+    checks whose result could never be read from the trace (chained or piped into a filter every time)."""
     outputs, session = outputs or {}, session or {}
     seen: dict[tuple[str, str], dict] = {}
+    unknown: dict[tuple[str, str], dict] = {}
     order = 0
     for r in sorted(runs, key=lambda r: (r.get("seq") or 0)):
         if not r.get("command") or (r.get("seq") or 0) in (skip or ()):
@@ -365,10 +367,12 @@ def _classify_checks(runs: list[dict], skip: set[int] | None = None, outputs: di
             if not ok:
                 continue
             result, m = outcome(c, len(found) == 1, outputs.get(r.get("tool_call_id")), _failed(r))
+            key = _canonical_check(where, c["cmd"])
             if result is None:
+                unknown.setdefault(key, {"cmd": f"cd {shlex.quote(where)} && {c['cmd']}" if where else c["cmd"],
+                                         "category": c["category"], "tools": list(c["tools"])})
                 continue
             order += 1
-            key = _canonical_check(where, c["cmd"])
             e = seen.setdefault(key, {"check": c, "where": where, "canon": key, "results": [], "versions": {}})
             e["results"].append((result, m, order, where, c["cmd"]))
             e["versions"].update({v["tool"]: v.get("version") for v in r.get("tool_versions") or [] if v.get("tool")})
@@ -418,6 +422,8 @@ def _classify_checks(runs: list[dict], skip: set[int] | None = None, outputs: di
                     f2p_entries.append((b_key, b_e, b_check))
         if promoted_keys:
             p2p_entries = [(k, e, c) for k, e, c in p2p_entries if k not in promoted_keys]
+    if hidden is not None:
+        hidden.extend(c for key, c in unknown.items() if key not in seen)
     return [c for _, _, c in f2p_entries], [c for _, _, c in p2p_entries], regressions
 
 
@@ -579,7 +585,7 @@ def _shaped_rewards(f2p: list[dict]) -> list[dict]:
 
 
 def build(session: dict, turns: list[dict], runs: list[dict], day: str | None = None, file: str | None = None,
-          steps: list[dict] | None = None) -> tuple[dict | None, str]:
+          steps: list[dict] | None = None, resolve=None) -> tuple[dict | None, str]:
     """(task, "") if the session qualifies, else (None, why not). `day` and `file`: where its trace files are
     (<table>/<agent>/<day>/<file>.parquet), so the task file sits beside them."""
     repo = session.get("repo_id") or session.get("git_repo_url")
@@ -610,8 +616,20 @@ def build(session: dict, turns: list[dict], runs: list[dict], day: str | None = 
             return None, "it changed nothing (working tree matches start_diff)"
     outputs = {s["tool_call_id"]: s.get("tool_output") for s in steps or []
                if s.get("kind") == "tool_result" and s.get("tool_call_id")}
-    f2p, p2p, regressions = _classify_checks(runs, cut_off(runs, turns), outputs, session)
+    hidden: list[dict] = []
+    f2p, p2p, regressions = _classify_checks(runs, cut_off(runs, turns), outputs, session, hidden)
+    resolved = False
+    if hidden and resolve:
+        # Results the trace hides are measured instead: each check runs on the start state and on the final diff.
+        more_f2p, more_p2p = resolve({"base_commit": base, "start_diff": start_diff, "patch": patch,
+                                      "patch_uncommitted": uncommitted if commits else "",
+                                      "environment": {"repo_root": session.get("repo_root")}}, hidden)
+        resolved = bool(more_f2p or more_p2p)
+        f2p, p2p = f2p + more_f2p, p2p + more_p2p
     if not f2p:
+        if hidden and not resolve:
+            return None, (f"no command failed and then passed that the trace shows; {len(hidden)} check(s) ran chained or "
+                          "piped, which hides their result (`tracetap tasks --resolve` runs them to find out)")
         return None, "no command failed and then passed (nothing to verify a solution with)"
     prompts = [t.get("user_prompt") for t in sorted(turns, key=lambda t: t.get("turn_index") or 0)
                if t.get("user_prompt") and not _is_interrupt(t.get("user_prompt"))]
@@ -634,6 +652,8 @@ def build(session: dict, turns: list[dict], runs: list[dict], day: str | None = 
         quality["patch_truncated"] = True
     if regressions:
         quality["has_regressions"] = True
+    if resolved:
+        quality["checks_resolved_by_replay"] = True
     task = {
         "instance_id": f"tt-{hashlib.sha256(f'{repo}:{sid}'.encode()).hexdigest()[:10]}-{re.sub(r'[^A-Za-z0-9._-]', '_', sid)[:60]}",
         "source": "tracetap",
@@ -662,7 +682,7 @@ def build(session: dict, turns: list[dict], runs: list[dict], day: str | None = 
     return task, ""
 
 
-def collect(out: Path) -> tuple[list[dict], list[tuple[dict, str]]]:
+def collect(out: Path, resolve=None) -> tuple[list[dict], list[tuple[dict, str]]]:
     """(tasks, [(session row, why it doesn't qualify)]) for every session in the folder."""
     tasks, skipped = [], []
     windows: list[tuple[dict, str | None, object, object]] = []
@@ -671,7 +691,7 @@ def collect(out: Path) -> tuple[list[dict], list[tuple[dict, str]]]:
         for s in _read(sp):
             runs = _read(out / "tool_runs" / rel)
             steps = _read(out / "steps" / rel, ["kind", "tool_call_id", "tool_output", "is_error"]) if runs else []
-            t, why = build(s, _read(out / "turns" / rel), runs, sp.parent.name, sp.stem, steps)
+            t, why = build(s, _read(out / "turns" / rel), runs, sp.parent.name, sp.stem, steps, resolve)
             if t:
                 tasks.append(t)
                 root = s.get("repo_root")
@@ -970,9 +990,9 @@ def write(out: Path, tasks: list[dict], qa_report: bool = False) -> Path:
     return jsonl
 
 
-def run(out: Path | None = None, harbor: Path | None = None, explain: bool = False) -> int:
+def run(out: Path | None = None, harbor: Path | None = None, explain: bool = False, resolve=None) -> int:
     out = out or config.load().out
-    tasks, skipped = collect(out)
+    tasks, skipped = collect(out, resolve)
     jsonl = write(out, tasks)
     print(f"{len(tasks)} task(s) from {len(tasks) + len(skipped)} session(s) -> {jsonl}")
     for t in tasks:

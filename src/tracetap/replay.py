@@ -227,6 +227,41 @@ def replay(task, runner=None, timeout=1800, repeat=False):
     return result
 
 
+def resolve_checks(stub, hidden, runner=None, timeout=1800):
+    """(FAIL_TO_PASS, PASS_TO_PASS) for checks whose result the trace hides (chained or piped into a filter).
+    Each runs alone on the start state and on the final diff: fails then passes -> FAIL_TO_PASS, passes both
+    times -> PASS_TO_PASS, anything else is left out. Runs the session's own commands, so only on request."""
+    runner = runner or LocalRunner()
+    seen = {"start": {}, "solved": {}}
+    try:
+        with tempfile.TemporaryDirectory() as tmp, runner.prepare(stub, Path(tmp), timeout) as base:
+            for phase in ("start", "solved"):
+                with runner.workdir(stub, base, timeout, phase == "solved") as cwd:
+                    for i, c in enumerate(hidden):
+                        if toolruns._classify(c["cmd"])[1] or not all(runner.available(cwd, t, timeout) for t in _programs(c["cmd"])):
+                            continue
+                        code, output = runner.run(cwd, i, c["cmd"], timeout)
+                        if code == 127:
+                            continue
+                        check = {"cmd": c["cmd"], "category": c.get("category"), "piped": False}
+                        seen[phase][i] = tasks.outcome(check, True, output, code != 0)
+    except (RuntimeError, OSError, ValueError):
+        return [], []
+    f2p, p2p = [], []
+    for i, c in enumerate(hidden):
+        if i not in seen["start"] or i not in seen["solved"]:
+            continue
+        (before, m0), (after, m1) = seen["start"][i], seen["solved"][i]
+        if after != "pass":
+            continue
+        check = {"cmd": c["cmd"], "category": c.get("category"), "tools": c.get("tools") or [],
+                 "metrics": {"start": m0, "end": m1}, "resolved_by": "replay"}
+        if "wns_ns" in m1 and m1["wns_ns"] >= 0 and ("wns_ns" not in m0 or m0["wns_ns"] < 0):
+            check["pass_if"] = {"metric": "wns_ns", "op": ">=", "value": 0}
+        (f2p if before == "fail" else p2p).append(check)
+    return f2p, p2p
+
+
 def confirm(selected, yes):
     commands = [(t["instance_id"], c["cmd"]) for t in selected if not t["quality"]["patch_redacted"]
                 for _, c, _ in _checks(t)]

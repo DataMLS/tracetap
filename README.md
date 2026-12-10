@@ -79,6 +79,7 @@ It only reads your Parquet files, and only you can open it:
 tracetap tasks                        # writes <traces>/tasks/<agent>/<day>/<session>.json and tasks/tasks.jsonl
 tracetap tasks --explain              # also says why the other sessions don't qualify
 tracetap tasks --harbor DIR           # also writes Harbor / Terminal-Bench task folders
+tracetap tasks --resolve              # when checks ran chained or piped (hiding which failed), run each one to find out
 tracetap tasks --synthesize-prompt    # optional: use an LLM to fold follow-up requirements into problem_statement
 ```
 

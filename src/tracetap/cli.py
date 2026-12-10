@@ -450,7 +450,12 @@ def cmd_tasks(args) -> int:
             for t in found:
                 tasks.write_harbor(t, p(args.harbor))
         return 0
-    return tasks.run(p(args.out), p(args.harbor), args.explain)
+    resolve = None
+    if args.resolve:
+        from . import replay
+
+        resolve = replay.resolve_checks
+    return tasks.run(p(args.out), p(args.harbor), args.explain, resolve)
 
 
 def cmd_view(args) -> int:
@@ -602,6 +607,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="traces folder (default: from the config)")
     p.add_argument("--harbor", help="also write Harbor / Terminal-Bench task folders here")
     p.add_argument("--explain", action="store_true", help="say why each other session doesn't qualify")
+    p.add_argument("--resolve", action="store_true",
+                   help="when a session chained or piped its checks (hiding which one failed), run each check in a "
+                        "fresh clone, on the start state and on the final diff, to find out. Runs the session's commands.")
     p.add_argument("--synthesize-prompt", action="store_true", help="use an LLM to fold multi-turn followups into problem_statement")
     p.add_argument("--provider", choices=["anthropic", "openai", "gemini"], help="LLM provider for --synthesize-prompt")
     p.add_argument("--model", help="LLM model override for --synthesize-prompt")
