@@ -256,6 +256,9 @@ def _connected(cfg: config.Config, r: dict) -> dict:
     bucket = r.get("bucket") or {}
     save_creds({"token": r["token"], "connectionId": r.get("connectionId"), "account": r.get("account"), "bucket": bucket,
                 "url": base_url(cfg), "pairedAt": time.time()})
+    if not cfg.upload_to_datamls:  # pairing is how a user opts in to DataMLS sync (it's off by default)
+        cfg.upload_to_datamls = True
+        config.save(cfg)
     covered = bool(r.get("covered"))
     _write_json(_status_path(), {"state": "ok" if covered else "waiting_for_agreement", "signUrl": r.get("signUrl"), "nextAttemptAt": 0})
     return {"account": r.get("account"), "bucket": bucket, "covered": covered, "signUrl": r.get("signUrl")}

@@ -4,7 +4,7 @@
 
 # tracetap
 
-tracetap saves your coding-agent sessions as Parquet files in a folder you choose and, once you pair it, sends them to your own [DataMLS](https://datamls.ai) vault. Each session records your prompts, what the agent thought, said and did, and how you replied. The data is meant for building RL environments.
+tracetap saves your coding-agent sessions as Parquet files in a folder you choose, on your computer. Optionally, it also syncs them to your own S3 bucket, or to your [DataMLS](https://datamls.ai) vault for storage. Each session records your prompts, what the agent thought, said and did, and how you replied. The data is meant for building RL environments.
 
 It works with Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Antigravity.
 
@@ -17,16 +17,16 @@ Install tracetap from https://github.com/DataMLS/tracetap (read its README) and 
 Then configure it with me: if you can invoke slash commands, run `/tracetap configure`. Otherwise run
 `tracetap configure --json`, ask me which folder to save traces in (offer its `output_dir` as the default) and which
 of the listed coding agents to capture (as a checklist or numbered list), then apply my answers with
-`tracetap configure --out <folder> --only <comma-separated agents>`. Then, unless I say no, pair it with my DataMLS
-vault: run `tracetap connect --json --no-wait`, show me the link and code, and after I approve run
-`tracetap connect --wait --json`. Finally show me `tracetap doctor`.
+`tracetap configure --out <folder> --only <comma-separated agents>`. Then ask me whether to also sync traces to my
+DataMLS vault (default no). Only if I say yes, run `tracetap connect --json --no-wait`, show me the link and code, and
+after I approve run `tracetap connect --wait --json`. Finally show me `tracetap doctor`.
 ```
 
-Setup asks you three things: where to save traces (default `~/agent-traces`), which coding agents to capture, and whether to send traces to your DataMLS vault (yes by default). It then hooks the agents you picked, starts the background watcher, backfills your history and, if you said yes, pairs this computer with DataMLS. Agents with a picker, like Claude Code, show a form with checkboxes; others, like Codex, ask in chat.
+Setup asks you three things: where to save traces (default `~/agent-traces`), which coding agents to capture, and, optionally, whether to also sync traces to your own S3 bucket or your DataMLS vault (no by default: traces stay on your computer). It then hooks the agents you picked, starts the background watcher, backfills your history and, only if you said yes, pairs this computer with DataMLS. Agents with a picker, like Claude Code, show a form with checkboxes; others, like Codex, ask in chat.
 
 To change these later, type `/tracetap configure` in your agent (Codex: `/prompts:tracetap configure`) or run `tracetap configure` in a terminal.
 
-Traces are written to your folder first, with secrets redacted. They leave your computer only for your own DataMLS vault, after you approve this computer and sign that bucket's agreement. To keep everything local, answer no or run `tracetap configure --no-datamls`. Redaction is best effort, so review the data before you share it.
+Traces are written to your folder, with secrets redacted, and by default never leave your computer. If you opt in to DataMLS sync, they go only to your own DataMLS vault, after you approve this computer and sign that bucket's agreement. To stop syncing, run `tracetap configure --no-datamls`. Redaction is best effort, so review the data before you share it.
 
 ## Choosing which agents to capture
 
@@ -211,7 +211,7 @@ include_raw = false      # keep each original record in steps.raw (bigger, but r
 capture_git = true       # repo identity, start/end state and the commits each session made
 capture_tool_runs = true # tool_runs table
 max_artifact_hash_mb = 32
-upload_to_datamls = true # send traces to your DataMLS vault once paired (`tracetap connect`)
+upload_to_datamls = false # also sync traces to your DataMLS vault (opt in; `tracetap connect` turns it on)
 datamls_url = "https://datamls.ai"
 max_diff_chars = 500000
 max_field_chars = 0      # truncate huge tool outputs (0 = keep everything)
@@ -220,9 +220,44 @@ include_sidechains = true
 
 Environment overrides: `TRACETAP_OUT`, `TRACETAP_CONFIG`, `TRACETAP_STATE_DIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_HOME`, `ANTIGRAVITY_HOME`, `OPENCODE_DATA_DIR`.
 
+## Your own S3 bucket
+
+tracetap can also sync traces to an S3 bucket you own (or R2, MinIO or GCS through their S3 APIs). It's off by default.
+
+```bash
+pipx inject tracetap boto3          # or install 'tracetap[s3]'
+tracetap configure --s3 s3://my-bucket/agent-traces/ --s3-region us-east-1 [--s3-profile tracetap] [--s3-kms-key <key arn>]
+tracetap configure --s3 s3://my-bucket/traces/ --s3-endpoint-url https://<account>.r2.cloudflarestorage.com   # R2
+tracetap configure --no-s3          # stop syncing
+```
+
+`--s3` writes one small test object (`<prefix><computer>/.tracetap-check`) first, and only turns sync on if that works. Files then go to `<prefix><computer>/<table>/<agent>/<YYYY-MM-DD>/<file>.parquet`, the same layout as your local folder. When a session grows, its file uploads again and replaces the earlier copy.
+
+**Credentials.** tracetap never stores AWS keys. It uses the standard AWS chain (environment variables, `--s3-profile` or your default profile, SSO, `credential_process`, instance roles).
+
+**Give it write-only access.** tracetap only ever calls `PutObject`, so it needs no read, list or delete permissions. A user or role for tracetap:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::my-bucket/agent-traces/*"},
+    {"Effect": "Allow", "Action": ["kms:GenerateDataKey"], "Resource": "<key arn, only with --s3-kms-key>"}
+  ]
+}
+```
+
+**Harden the bucket.**
+- Keep Block Public Access on, and set object ownership to "bucket owner enforced".
+- Add a bucket policy that denies requests without TLS (`aws:SecureTransport` = `false`).
+- Turn on versioning, so overwritten or deleted copies can be recovered.
+- Optionally, use Object Lock to make copies immutable.
+
+Every upload asks for server-side encryption (SSE-S3, or SSE-KMS with `--s3-kms-key`) and sends a SHA-256 checksum, so S3 rejects a corrupted upload. Errors are logged without credentials or request headers.
+
 ## DataMLS
 
-tracetap sends traces to your own DataMLS vault. This is on by default and starts only after you pair this computer:
+tracetap can also sync traces to your own DataMLS vault for storage. This is off by default (traces stay on your computer); pairing this computer turns it on:
 
 ```bash
 tracetap connect        # shows a link and a code; approve them in DataMLS and pick a bucket
@@ -245,7 +280,7 @@ Pairing works like `gh auth login`: tracetap shows a code, you approve it at dat
 
 ## Privacy
 
-Traces are written to your folder first, with secrets redacted (best effort). They leave your computer only for your own DataMLS vault, after you approve the computer and sign the bucket's agreement (see above). Traces can still contain code, file contents, paths and secrets that the redaction patterns miss, so **review the data before you share it**, or run `tracetap configure --no-datamls` to keep everything local.
+Traces are written to your folder first, with secrets redacted (best effort). They leave your computer only for your own DataMLS vault, after you approve the computer and sign the bucket's agreement (see above). Traces can still contain code, file contents, paths and secrets that the redaction patterns miss, so **review the data before you share it**. Without DataMLS sync (the default), everything stays local.
 
 ## Generic JSONL (other agents)
 

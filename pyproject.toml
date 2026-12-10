@@ -14,6 +14,7 @@ keywords = ["agents", "traces", "parquet", "rl", "claude-code", "codex", "openco
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+s3 = ["boto3>=1.36"]  # optional: sync to your own S3 bucket (`tracetap configure --s3 ...`)
 
 [project.scripts]
 tracetap = "tracetap.cli:main"

@@ -75,8 +75,15 @@ class Config:
     max_diff_chars: int = 500_000
     max_field_chars: int = 0  # truncate any single text field (0 = unlimited)
     include_sidechains: bool = True  # keep sub-agent / sidechain steps
-    upload_to_datamls: bool = True  # send traces to your DataMLS vault once paired (`tracetap connect`)
+    upload_to_datamls: bool = False  # also sync traces to your DataMLS vault (opt in: `tracetap connect` turns it on)
     datamls_url: str = "https://datamls.ai"  # override with TRACETAP_DATAMLS_URL
+    # Optional: also sync to your own S3 bucket (`tracetap configure --s3 s3://bucket/prefix`). Off when empty.
+    # Credentials come from the standard AWS chain (s3_profile or the default); tracetap never stores keys.
+    s3_url: str = ""
+    s3_region: str = ""
+    s3_endpoint_url: str = ""  # S3-compatible stores: R2, MinIO, GCS
+    s3_profile: str = ""
+    s3_kms_key_id: str = ""  # SSE-KMS with this key; empty = SSE-S3
 
     @property
     def out(self) -> Path:

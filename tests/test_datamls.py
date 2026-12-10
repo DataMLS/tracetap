@@ -238,6 +238,9 @@ def test_paused_disabled_and_locked(fake, env):
 
 def test_network_error_never_raises(env, monkeypatch):
     monkeypatch.setenv("TRACETAP_DATAMLS_URL", "http://127.0.0.1:9")  # nothing listens there
+    cfg = config.load()
+    cfg.upload_to_datamls = True  # a paired computer has opted in
+    config.save(cfg)
     datamls.save_creds({"token": TOKEN, "connectionId": "c1", "account": "mac", "bucket": {"name": "My data"}})
     _file(env)
     r = datamls.upload_pass(config.load())
@@ -249,11 +252,11 @@ def test_configure_json_and_doctor(fake, env, capsys):
 
     assert main(["configure", "--json"]) == 0
     info = json.loads(capsys.readouterr().out)["datamls"]
-    assert info["enabled"] and not info["connected"]
+    assert not info["enabled"] and not info["connected"]  # local only until the user opts in
     _pair(fake)
     assert main(["configure", "--json"]) == 0
     info = json.loads(capsys.readouterr().out)["datamls"]
-    assert (info["connected"], info["account"], info["bucket"]) == (True, "mac", "My data")
+    assert (info["enabled"], info["connected"], info["account"], info["bucket"]) == (True, True, "mac", "My data")
     main(["doctor"])
     assert 'datamls       ✓ mac → bucket "My data"' in capsys.readouterr().out
     assert main(["disconnect"]) == 0

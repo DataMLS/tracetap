@@ -312,6 +312,34 @@ def test_cursor(env):
     assert sync(config.load(), ["cursor"]) == {"cursor": 0}
 
 
+
+def test_cursor_chunked_headers(env):
+    """Newer Cursor: no headers in composerData; they are in composerConvHeaders:<cid>:<n> chunks."""
+    import sqlite3
+
+    db = env / "cursor-user/globalStorage/state.vscdb"
+    db.parent.mkdir(parents=True)
+    c = sqlite3.connect(db)
+    c.execute("create table cursorDiskKV (key text primary key, value blob)")
+    bubbles = [
+        {"bubbleId": "b1", "type": 1, "text": "hello", "createdAt": "2026-01-01T00:00:00Z"},
+        {"bubbleId": "b1/s:0", "type": 2, "thinking": {"text": "plan"}, "createdAt": "2026-01-01T00:00:01Z"},
+        {"bubbleId": "b1/s:1", "type": 2, "text": "hi there", "createdAt": "2026-01-01T00:00:02Z"},
+        {"bubbleId": "b2", "type": 1, "text": "again", "createdAt": "2026-01-01T00:00:03Z"},
+    ]
+    comp = {"composerId": "c2", "name": "Chunked", "createdAt": 1767225600000, "fullConversationHeadersOnly": [], "lastUpdatedAt": 1}
+    c.execute("insert into cursorDiskKV values (?, ?)", ("composerData:c2", json.dumps(comp)))
+    heads = [{"bubbleId": b["bubbleId"], "type": b["type"]} for b in bubbles]
+    c.execute("insert into cursorDiskKV values (?, ?)", ("composerConvHeaders:c2:000001", json.dumps(heads[2:])))
+    c.execute("insert into cursorDiskKV values (?, ?)", ("composerConvHeaders:c2:000000", json.dumps(heads[:2])))
+    for b in bubbles:
+        c.execute("insert into cursorDiskKV values (?, ?)", (f"bubbleId:c2:{b['bubbleId']}", json.dumps(b)))
+    c.commit()
+    c.close()
+    assert sync(config.load(), ["cursor"]) == {"cursor": 1}
+    steps = _read(env / "out", "steps")
+    assert [s["kind"] for s in steps] == ["user_message", "reasoning", "assistant_message", "user_message"]
+
 def test_doctor_runs(env, capsys):
     from tracetap.cli import main
 

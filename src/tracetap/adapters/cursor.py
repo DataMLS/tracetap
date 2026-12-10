@@ -72,6 +72,28 @@ def _ts(v):
     return S.parse_ts(v) if v not in (None, "", 0) else None
 
 
+def _chunked_headers(c: sqlite3.Connection, cid: str) -> list[dict]:
+    """Newer Cursor builds keep the message headers out of composerData, in chunks
+    composerConvHeaders:<cid>:000000, :000001, ... (each a JSON list, in order). An assistant turn's
+    steps have ids like <bubbleId>/s:0, and their bubbles are stored under those ids."""
+    try:
+        rows = c.execute(
+            "select value from cursorDiskKV where key >= ? and key < ? order by key",
+            (f"composerConvHeaders:{cid}:", f"composerConvHeaders:{cid};"),
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    out: list[dict] = []
+    for (v,) in rows:
+        try:
+            chunk = json.loads(v)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(chunk, list):
+            out += [h for h in chunk if isinstance(h, dict)]
+    return out
+
+
 class Cursor(Adapter):
     name = "cursor"
 
@@ -109,7 +131,7 @@ class Cursor(Adapter):
                 return []
             if not isinstance(comp, dict):
                 return []
-            headers = comp.get("fullConversationHeadersOnly") or []
+            headers = comp.get("fullConversationHeadersOnly") or _chunked_headers(c, cid)
             if headers:
                 bubbles = []
                 for h in headers:
