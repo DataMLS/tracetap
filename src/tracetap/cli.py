@@ -547,7 +547,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("rest", nargs=argparse.REMAINDER)
     p.set_defaults(fn=cmd_hook)
 
-    p = sub.add_parser("install", help="wire tracetap into agents: all | claude-code | codex | cursor | gemini-cli | opencode | antigravity | watcher")
+    p = sub.add_parser("install", help="wire tracetap into agents: all | claude-code | codex | cursor | gemini-cli | opencode | pi | antigravity | watcher")
     p.add_argument("targets", nargs="+")
     p.add_argument("--dry-run", action="store_true", help="print the changes without writing")
     p.set_defaults(fn=cmd_install)

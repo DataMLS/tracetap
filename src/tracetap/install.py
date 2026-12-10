@@ -14,6 +14,7 @@ from pathlib import Path
 from .adapters.claude_code import claude_home
 from .adapters.codex import codex_home
 from .adapters.gemini_cli import gemini_home
+from .adapters.pi import pi_home
 
 MARK = "tracetap"
 LEGACY = "agenttap"  # tracetap's old name: installs made under it are upgraded in place and removed on uninstall
@@ -263,6 +264,43 @@ def install_opencode(dry: bool = False) -> str:
     return f"opencode: plugin -> {p}" + "\n" + cmd_note
 
 
+PI_EXTENSION = """// tracetap: capture Pi sessions as Parquet traces. Installed by `tracetap install pi`.
+import { spawn } from "node:child_process";
+
+const cmd = %s;
+
+function hook(event, ctx) {
+  try {
+    const file = ctx.sessionManager.getSessionFile();
+    if (!file) return; // ephemeral session: nothing on disk
+    const args = [...cmd.slice(1), "hook", "pi", "--event", event, "--session", ctx.sessionManager.getSessionId(), "--file", file, "--cwd", ctx.cwd];
+    spawn(cmd[0], args, { detached: true, stdio: "ignore" }).unref();
+  } catch (_) {}
+}
+
+export default function (pi) {
+  pi.on("session_start", (_event, ctx) => hook("start", ctx));
+  pi.on("agent_settled", (_event, ctx) => hook("settled", ctx));
+  pi.on("session_shutdown", (_event, ctx) => hook("shutdown", ctx));
+}
+"""
+
+
+def pi_extension_path() -> Path:
+    return pi_home() / "extensions" / "tracetap.ts"
+
+
+def install_pi(dry: bool = False) -> str:
+    p = pi_extension_path()
+    body = PI_EXTENSION % json.dumps(tracetap_cmd())
+    if dry:
+        print(f"--- would write {p} ---\n{body}")
+    else:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body)
+    return f"pi: extension -> {p}"
+
+
 def watcher_unit_path() -> Path:
     """launchd plist (macOS) or systemd user unit (Linux). TRACETAP_SERVICE_DIR redirects it (tests)."""
     name = "ai.tracetap.watch.plist" if platform.system() == "Darwin" else "tracetap-watch.service"
@@ -363,6 +401,7 @@ INSTALLERS = {
     "cursor": install_cursor,
     "gemini-cli": install_gemini_cli,
     "opencode": install_opencode,
+    "pi": install_pi,
     "watcher": install_watcher,
 }
 
@@ -472,6 +511,11 @@ def _uninstall_opencode(dry: bool = False) -> str:
     return f"opencode: {'removed ' + ', '.join(removed) if removed else 'no tracetap plugin found'}"
 
 
+def uninstall_pi(dry: bool = False, keep_command: bool = False) -> str:
+    p = pi_extension_path()
+    return f"pi: removed {p}" if _unlink(p, dry) else "pi: no tracetap extension found"
+
+
 def uninstall_watcher(dry: bool = False) -> str:
     _remove_legacy_watcher(dry)
     p = watcher_unit_path()
@@ -490,6 +534,7 @@ UNINSTALLERS = {
     "cursor": uninstall_cursor,
     "gemini-cli": uninstall_gemini_cli,
     "opencode": uninstall_opencode,
+    "pi": uninstall_pi,
     "watcher": uninstall_watcher,
 }
 

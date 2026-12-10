@@ -38,7 +38,7 @@
     return new Date(iso).toLocaleDateString();
   };
   const time = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
-  const AGENTS = { "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", "gemini-cli": "Gemini CLI", opencode: "OpenCode", antigravity: "Antigravity" };
+  const AGENTS = { "claude-code": "Claude Code", codex: "Codex", cursor: "Cursor", "gemini-cli": "Gemini CLI", opencode: "OpenCode", pi: "Pi", antigravity: "Antigravity" };
   const agentName = (a) => AGENTS[a] || a;
 
   let sessions = [], agentFilter = null, current = null;

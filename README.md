@@ -6,7 +6,7 @@
 
 tracetap saves your coding-agent sessions as Parquet files in a folder you choose, on your computer. Optionally, it also syncs them to your own S3 bucket, or to your [DataMLS](https://datamls.ai) vault for storage. Each session records your prompts, what the agent thought, said and did, and how you replied. The data is meant for building RL environments.
 
-It works with Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Antigravity.
+It works with Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Pi and Antigravity.
 
 ## Quick install
 
@@ -170,7 +170,7 @@ you ─▶ agent ─▶ native session log ─▶ tracetap hook (instant) / watc
 
 tracetap does not proxy or intercept API traffic. Each agent already writes a complete local transcript; tracetap parses it into one shared schema. Capture is triggered by:
 
-1. **the agent's own hook or plugin system** (Claude Code hooks/plugin, Codex `notify`, Gemini CLI hooks, OpenCode plugin), so each turn lands within about a second; and
+1. **the agent's own hook or plugin system** (Claude Code hooks/plugin, Codex `notify`, Gemini CLI hooks, OpenCode plugin, Pi extension), so each turn lands within about a second; and
 2. **a background watcher** (`tracetap watch`, which runs as a launchd/systemd service). It covers agents without hooks (Antigravity) and anything a hook missed. It also backfills your history.
 
 Hooks never block or fail the agent. They take a git snapshot, start a detached ingest process and exit 0.
@@ -193,6 +193,7 @@ tracetap doctor                             # check it's on
 | Cursor | `stop` hook in `~/.cursor/hooks.json` — **experimental** | Cursor's chat DB (`…/Cursor/User/globalStorage/state.vscdb`) |
 | Gemini CLI | `SessionStart` / `AfterAgent` / `SessionEnd` hooks in `~/.gemini/settings.json` | `~/.gemini/tmp/*/chats/session-*.json` |
 | OpenCode | JS plugin on `session.idle` (`~/.config/opencode/plugin/tracetap.js`) | `~/.local/share/opencode/storage/**` or `opencode.db` |
+| Pi | extension on `session_start`, `agent_settled`, `session_shutdown` (`~/.pi/agent/extensions/tracetap.ts`) | `~/.pi/agent/sessions/**/*.jsonl` |
 | Antigravity | watcher (no hook API) — **experimental** | `~/.gemini/antigravity-cli/conversations/*.db` |
 | anything else | `tracetap ingest file.jsonl --agent generic` | canonical JSONL / OpenAI-style messages |
 

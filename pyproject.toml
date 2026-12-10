@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tracetap"
-version = "0.2.1"
+version = "0.2.2"
 description = "Capture coding-agent sessions (Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Antigravity) as Parquet, and turn them into verified RL tasks."
 readme = "README.md"
 license = "Apache-2.0"

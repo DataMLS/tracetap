@@ -17,7 +17,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("TRACETAP_NO_BACKFILL", "1")
     monkeypatch.setattr(config, "LEGACY_OUT", str(tmp_path / "old-default"))  # not this machine's ~/agent-traces
     for var, sub in (("CURSOR_USER_DIR", "cursor-user"), ("CURSOR_HOME", "cursor-home"), ("CLAUDE_CONFIG_DIR", "claude"), ("CODEX_HOME", "codex"), ("GEMINI_HOME", "gemini"),
-                     ("OPENCODE_DATA_DIR", "opencode"), ("ANTIGRAVITY_HOME", "agy"), ("XDG_CONFIG_HOME", "xdg")):
+                     ("OPENCODE_DATA_DIR", "opencode"), ("PI_CODING_AGENT_DIR", "pi"), ("ANTIGRAVITY_HOME", "agy"), ("XDG_CONFIG_HOME", "xdg")):
         monkeypatch.setenv(var, str(tmp_path / sub))
     return tmp_path
 
@@ -122,6 +122,46 @@ def test_gemini_cli(env):
     kinds = [s["kind"] for s in _read(env / "out", "steps")]
     assert kinds == ["user_message", "reasoning", "assistant_message", "tool_call", "tool_result"]
     assert _read(env / "out", "steps")[4]["tool_output"] == "a.py"
+
+
+def test_pi(env, monkeypatch):
+    """Pi keeps a tree in one file: the branch that ends at the last entry is the session; older branches are kept
+    as sidechain steps."""
+    monkeypatch.delenv("PI_CODING_AGENT_SESSION_DIR", raising=False)
+    e = lambda i, parent, msg, **kw: {"type": "message", "id": i, "parentId": parent, "timestamp": "2026-01-01T00:00:0%s.000Z" % i[-1], "message": msg, **kw}  # noqa: E731
+    usage = {"input": 10, "output": 4, "cacheRead": 3, "cacheWrite": 2, "totalTokens": 19, "cost": {"total": 0.01}}
+    f = _jsonl(env / "pi/sessions/--r--/2026-01-01T00-00-00-000Z_sid-1.jsonl", [
+        {"type": "session", "version": 3, "id": "sid-1", "timestamp": "2026-01-01T00:00:00.000Z", "cwd": "/r"},
+        e("a1", None, {"role": "user", "content": "fix the test", "timestamp": 1767225601000}),
+        e("a2", "a1", {"role": "assistant", "model": "m1", "usage": usage, "stopReason": "toolUse", "content": [
+            {"type": "thinking", "thinking": "hmm"}, {"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "make test"}}]}),
+        e("a3", "a2", {"role": "toolResult", "toolCallId": "c1", "toolName": "bash", "isError": True, "content": [{"type": "text", "text": "1 failed"}]}),
+        e("a4", "a3", {"role": "assistant", "model": "m1", "usage": usage, "stopReason": "stop", "content": [{"type": "text", "text": "abandoned idea"}]}),
+        # you went back to a3 and continued from there: a4 is now on an old branch
+        e("a5", "a3", {"role": "bashExecution", "command": "make test", "output": "ok", "exitCode": 0, "cancelled": False, "truncated": False}),
+        e("a6", "a5", {"role": "assistant", "model": "m2", "usage": usage, "stopReason": "stop", "content": [{"type": "text", "text": "done"}]}),
+        {"type": "session_info", "id": "a7", "parentId": "a6", "timestamp": "2026-01-01T00:00:07.000Z", "name": "Fix the test"},
+    ])
+    sync(config.load(), ["pi"])
+    steps = _read(env / "out", "steps")
+    assert [(s["kind"], bool(s["is_sidechain"])) for s in steps] == [
+        ("user_message", False), ("reasoning", False), ("tool_call", False), ("tool_result", False),
+        ("assistant_message", True), ("tool_call", False), ("tool_result", False), ("assistant_message", False)]
+    assert steps[3]["is_error"] and steps[5]["tool_name"] == "user_bash"
+    (sess,) = _read(env / "out", "sessions")
+    assert (sess["title"], sess["model"], sess["final_assistant_message"]) == ("Fix the test", "m2", "done")
+    assert (sess["input_tokens"], sess["output_tokens"], sess["cache_read_tokens"]) == (30, 12, 9)
+    assert adapters.get("pi").find_session("sid-1") == f
+    assert [r["command"] for r in _read(env / "out", "tool_runs")] == ["make test", "make test"]
+
+    from tracetap import hooks, install
+
+    assert "extension ->" in install.install_pi()
+    ext = (env / "pi/extensions/tracetap.ts").read_text()
+    assert "agent_settled" in ext and '"hook", "pi"' in ext
+    assert hooks.run("pi", ["--event", "start", "--session", "sid-1", "--file", str(f), "--cwd", str(env)]) == 0
+    install.uninstall_pi()
+    assert not (env / "pi/extensions/tracetap.ts").exists()
 
 
 def test_opencode(env):

@@ -134,6 +134,15 @@ def run(agent: str, argv: list[str]) -> int:
             cwd = next((argv[i + 1] for i, a in enumerate(argv) if a == "--cwd" and i + 1 < len(argv)), None)
             path = adapters.get(agent).find_session(sid) if sid else None
             _outcome(agent, sid, cwd, False)
+        elif agent == "pi":
+            # the extension passes: --event start|settled|shutdown --session <id> --file <session.jsonl> --cwd <dir>
+            arg = lambda name: next((argv[i + 1] for i, a in enumerate(argv) if a == name and i + 1 < len(argv)), None)  # noqa: E731
+            sid, cwd, file = arg("--session"), arg("--cwd"), arg("--file")
+            if arg("--event") == "start":  # nothing to ingest yet
+                _start(agent, sid, cwd)
+                return 0
+            path = Path(file) if file else (adapters.get(agent).find_session(sid) if sid else None)
+            _outcome(agent, sid, cwd, arg("--event") == "shutdown")
         else:
             path = None
         if path and Path(str(path).split("#")[0]).exists():

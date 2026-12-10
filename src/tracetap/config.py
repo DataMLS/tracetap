@@ -7,7 +7,7 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-ALL_AGENTS = ["claude-code", "codex", "cursor", "gemini-cli", "opencode", "antigravity"]
+ALL_AGENTS = ["claude-code", "codex", "cursor", "gemini-cli", "opencode", "pi", "antigravity"]
 
 
 def _adopt_legacy_dir(new: Path, old: Path) -> None:
