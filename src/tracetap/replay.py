@@ -21,9 +21,12 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+_SCRUB_ENV = {"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"}
+
+
 def _run(args, *, cwd=None, timeout, data=None, check=True):
     # A recorded shell may fork. Kill its process group when its budget expires.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in _SCRUB_ENV}
     with subprocess.Popen(args, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
         try:
@@ -57,7 +60,7 @@ class LocalRunner:
         with tempfile.TemporaryDirectory(dir=tmp) as cwd:
             _run(["git", "clone", "--quiet", "--no-hardlinks", "--no-checkout", "--", str(Path(repo).resolve()), cwd], timeout=timeout)
             _run(["git", "checkout", "--detach", task["base_commit"]], cwd=cwd, timeout=timeout)
-            for diff in [task["start_diff"]] + ([task["patch"]] if solved else []):
+            for diff in [task["start_diff"]] + ([task["patch"], task.get("patch_uncommitted")] if solved else []):
                 if diff:
                     _run(["git", "apply", "-"], cwd=cwd, timeout=timeout, data=diff)
             yield cwd
@@ -146,11 +149,32 @@ def _program(cmd):
     return next(iter(_programs(cmd)), None)
 
 
-def _observe(runner, cwd, index, cmd, expected, timeout):
+def _check_pass_if(extracted: dict, pass_if: dict | None) -> bool:
+    if not pass_if:
+        return True
+    val = extracted.get(pass_if.get("metric"))
+    if val is None:
+        return False
+    op, target = pass_if.get("op"), pass_if.get("value")
+    if op == ">=":
+        return val >= target
+    if op == ">":
+        return val > target
+    if op == "<=":
+        return val <= target
+    if op == "<":
+        return val < target
+    return val == target
+
+
+def _observe(runner, cwd, index, cmd, expected, timeout, category=None, pass_if=None):
     start = time.monotonic()
     code, output = runner.run(cwd, index, cmd, timeout)
-    return {"cmd": cmd, "expected": expected, "passed": code == 0, "exit_code": code,
-            "seconds": round(time.monotonic() - start, 3), "metrics": metrics.extract(cmd, output), "output": redact(output)[-4000:]}
+    m = metrics.extract(cmd, output, category=category)
+    passed = (code == 0) and _check_pass_if(m, pass_if)
+    return {"cmd": cmd, "expected": expected, "passed": passed, "exit_code": code,
+            "seconds": round(time.monotonic() - start, 3), "metrics": m,
+            "output": redact(output)[-4000:]}
 
 
 def _verdict(result):
@@ -173,6 +197,8 @@ def replay(task, runner=None, timeout=1800, repeat=False):
     try:
         if task["quality"]["patch_redacted"]:
             raise RuntimeError("not replayed: patch redacted")
+        if task["quality"].get("patch_truncated"):
+            raise RuntimeError("not replayed: patch truncated")
         if not checks:
             raise RuntimeError("not replayed: scheduler checks only")
         with tempfile.TemporaryDirectory() as tmp, runner.prepare(task, Path(tmp), timeout) as base:
@@ -184,12 +210,15 @@ def replay(task, runner=None, timeout=1800, repeat=False):
                                 raise MissingTool(tool)
                     for i, c, f2p in checks:
                         expected = "fail" if phase == "start" and f2p else "pass"
-                        row = _observe(runner, cwd, i, c["cmd"], expected, timeout)
+                        row = _observe(runner, cwd, i, c["cmd"], expected, timeout,
+                                       category=c.get("category"), pass_if=c.get("pass_if"))
                         if row["exit_code"] == 127:  # the shell's "command not found": not a real failure of the check
                             raise MissingTool(f"a command in `{c['cmd']}` wasn't found")
                         result[phase].append(row)
                     if phase == "solved" and repeat:
-                        result["repeat"] = [_observe(runner, cwd, i, c["cmd"], "pass", timeout) for i, c, f2p in checks if f2p]
+                        result["repeat"] = [_observe(runner, cwd, i, c["cmd"], "pass", timeout,
+                                                     category=c.get("category"), pass_if=c.get("pass_if"))
+                                            for i, c, f2p in checks if f2p]
         result["verdict"] = _verdict(result)
     except MissingTool as exc:
         result.update(verdict="toolchain_missing", message=f"toolchain missing: {exc}")

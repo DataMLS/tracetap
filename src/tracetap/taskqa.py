@@ -7,13 +7,14 @@ from . import replay, tasks, toolruns
 _LICENSED = {"vivado", "quartus", "vcs", "xcelium", "questa", "dc_shell", "innovus", "genus", "primetime"}
 _SYMBOL = re.compile(r"`[^`]+`|\b[\w/-]+\.[\w]+\b|\b\w+\(\)|\b\w+_\w+\b|\b[A-Z][a-z]+[A-Z]\w*")
 _CONTEXT = re.compile(r"\b(the last change|as discussed|above|this|again|same as before)\b", re.I)
+_APPROVAL = re.compile(r"^\s*(nice|great|lgtm|thanks|thank you|ok|okay|yes|looks good|done|cool|perfect|ship it)[.! ]*$", re.I)
 
 
 def audit(task) -> list[dict]:
     findings = []
 
-    def add(code, severity, message, evidence):
-        findings.append(dict(code=code, severity=severity, message=message, evidence=evidence))
+    def add(code, severity, message, evidence, **extra_fields):
+        findings.append(dict(code=code, severity=severity, message=message, evidence=evidence, **extra_fields))
 
     prompt = task["problem_statement"].strip()
     q = task["quality"]
@@ -34,8 +35,35 @@ def audit(task) -> list[dict]:
              and r["text"].casefold() not in prompt.casefold()]
     if extra:
         add("missing_requirements", "warn", "A later message adds a requirement the prompt doesn't state.", extra)
+    flagged_texts = {r["text"].casefold() for r in extra}
+    unreviewed = [m.strip() for m in task.get("followups", [])
+                  if len(m.strip()) >= 12 and not _APPROVAL.match(m)
+                  and m.strip().casefold() not in prompt.casefold()
+                  and m.strip().casefold() not in flagged_texts]
+    if unreviewed:
+        add("unreviewed_followups", "warn", "Later user messages aren't in the prompt and may add hidden requirements.", unreviewed)
     if q.get("patch_redacted"):
         add("patch_redacted", "fail", "A secret was redacted inside the reference diff, so it won't apply.", "")
+    if q.get("patch_truncated"):
+        add("patch_truncated", "fail", "The reference diff was truncated, so it won't apply cleanly.", "")
+    if q.get("has_regressions"):
+        add("has_regressions", "warn", "A check that passed earlier failed at the end of the session.", "")
+    if q.get("concurrent_session"):
+        add("concurrent_session", "warn", "Another session ran concurrently in the same repository; diffs or commits may overlap.", "")
+    diff_files = tasks.parse_diff(task.get("patch", "")) + tasks.parse_diff(task.get("patch_uncommitted", ""))
+    new_tests = sorted({f["path"] for f in diff_files if f["is_test"] and f["is_new"]})
+    mod_tests = sorted({f["path"] for f in diff_files if f["is_test"] and not f["is_new"]})
+    if new_tests:
+        referenced_paths = set(tasks._referenced_test_paths(f2p))
+        f2p_cmds = " ".join(c["cmd"] for c in f2p)
+        referenced = [p for p in new_tests if p in referenced_paths or p in f2p_cmds]
+        if referenced:
+            add("new_test_in_patch", "fail",
+                "FAIL_TO_PASS runs a test file created by the patch (start failed only because the file didn't exist).", referenced)
+        else:
+            add("new_test_in_patch", "warn", "The reference patch creates a new test file.", new_tests)
+    if mod_tests:
+        add("tests_in_patch", "warn", "The reference patch modifies test files (split or isolate tests from the agent workspace).", mod_tests)
     required = task["environment"]["requires"]
     for tool in required:
         if "@" not in tool:
@@ -84,14 +112,38 @@ def audit(task) -> list[dict]:
     return findings
 
 
-def record(task):
+def record(task, *, llm_audit: dict | None = None, probes: dict | None = None):
     findings = audit(task)
+    qa_block: dict = {"at": replay.now()}
+    if llm_audit is not None:
+        findings.extend(llm_audit.get("findings") or [])
+        qa_block["llm"] = {
+            "provider": llm_audit.get("provider"),
+            "model": llm_audit.get("model"),
+            "spec": llm_audit.get("spec"),
+        }
+    if probes is not None:
+        findings.extend(probes.get("findings") or [])
+        qa_block["probes"] = {
+            "mutants": {k: v for k, v in (probes.get("mutants") or {}).items() if k != "findings"},
+            "alternative": ({k: v for k, v in probes["alternative"].items() if k != "findings"}
+                            if probes.get("alternative") is not None else None),
+        }
     severities = {f["severity"] for f in findings}
     verdict = next((s for s in ("fail", "warn") if s in severities), "pass")
-    task["quality"]["qa"] = {"verdict": verdict, "findings": findings, "at": replay.now()}
+    qa_block["verdict"] = verdict
+    qa_block["findings"] = findings
+    task["quality"]["qa"] = qa_block
     print(f"  {_MARK[verdict]} {task['instance_id']}  {verdict}")
     for f in findings:
         print(f"      {_MARK[f['severity']]} {f['message']}{_evidence(f['evidence'])}")
+    if probes is not None:
+        m = probes.get("mutants") or {}
+        if m.get("mutation_score") is not None:
+            print(f"      · Mutation score: {m['killed']}/{m['killed'] + len(m['survived'])} killed ({m['mutation_score']:.0%})")
+        alt = probes.get("alternative")
+        if alt is not None:
+            print(f"      · Alternative-solution probe: {alt.get('status')}")
     return verdict
 
 

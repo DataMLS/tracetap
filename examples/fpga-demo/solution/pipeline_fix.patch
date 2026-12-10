@@ -1,0 +1,55 @@
+diff --git a/rtl/fir8_axis.v b/rtl/fir8_axis.v
+index 05e6c99..9052b25 100644
+--- a/rtl/fir8_axis.v
++++ b/rtl/fir8_axis.v
+@@ -67,13 +67,34 @@ module fir8_axis (
+     wire signed [31:0] p6 = x6 * H6;
+     wire signed [31:0] p7 = x7 * H7;
+ 
+-    // Single-cycle combinational reduction tree (critical path bottleneck)
+-    wire signed [31:0] s01  = p0 + p1;
+-    wire signed [31:0] s23  = p2 + p3;
+-    wire signed [31:0] s45  = p4 + p5;
+-    wire signed [31:0] s67  = p6 + p7;
+-    wire signed [31:0] s03  = s01 + s23;
+-    wire signed [31:0] s47  = s45 + s67;
++    // Stage 1: pairwise tap sums registered to break the critical path
++    wire signed [31:0] s01 = p0 + p1;
++    wire signed [31:0] s23 = p2 + p3;
++    wire signed [31:0] s45 = p4 + p5;
++    wire signed [31:0] s67 = p6 + p7;
++
++    reg signed [31:0] s01_r, s23_r, s45_r, s67_r;
++    reg               pipe_valid;
++
++    always @(posedge clk or negedge rst_n) begin
++        if (!rst_n) begin
++            s01_r      <= 32'sd0;
++            s23_r      <= 32'sd0;
++            s45_r      <= 32'sd0;
++            s67_r      <= 32'sd0;
++            pipe_valid <= 1'b0;
++        end else begin
++            s01_r      <= s01;
++            s23_r      <= s23;
++            s45_r      <= s45;
++            s67_r      <= s67;
++            pipe_valid <= tap_valid;
++        end
++    end
++
++    // Stage 2: final 4-way reduction tree
++    wire signed [31:0] s03  = s01_r + s23_r;
++    wire signed [31:0] s47  = s45_r + s67_r;
+     wire signed [31:0] sum8 = s03 + s47;
+ 
+     always @(posedge clk or negedge rst_n) begin
+@@ -81,7 +102,7 @@ module fir8_axis (
+             out_valid  <= 1'b0;
+             out_sample <= 32'sd0;
+         end else begin
+-            out_valid  <= tap_valid;
++            out_valid  <= pipe_valid;
+             out_sample <= sum8;
+         end
+     end

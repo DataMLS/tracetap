@@ -366,20 +366,90 @@ def cmd_tasks(args) -> int:
         if args.only and not selected:
             print(f"No task matches {args.only}")
             return 1
-        if args.action == "replay" or args.replay:
+        run_replay = args.action == "replay" or args.replay
+        run_probes = args.action == "qa" and args.probes
+        run_llm = args.action == "qa" and args.llm
+        if run_replay or run_probes:
             if args.timeout <= 0:
                 print("--timeout must be positive")
                 return 1
             if not replay.confirm(selected, args.yes):
                 return 1
+        if run_replay:
             for t in selected:
                 replay.record(t, args.timeout, args.container, args.action == "qa")
+        llm_client = None
+        llm_meta = (None, None)
+        if run_llm:
+            from . import qa_llm
+
+            try:
+                llm_client, prov, mdl = qa_llm.resolve_client(args.provider, args.model, timeout=args.timeout)
+                llm_meta = (prov, mdl)
+            except qa_llm.MissingLLMConfig as exc:
+                print(str(exc))
+                return 1
         failed = False
         if args.action == "qa":
+            from . import qa_llm, qa_probes
+
+            runner = (replay.ContainerRunner() if args.container else replay.LocalRunner()) if run_probes else None
             for t in selected:
-                failed |= taskqa.record(t) == "fail"
+                llm_res = None
+                if run_llm:
+                    try:
+                        llm_res = qa_llm.audit_llm(t, llm=llm_client, provider=llm_meta[0], model=llm_meta[1])
+                    except (RuntimeError, ValueError) as exc:
+                        llm_res = {"provider": llm_meta[0], "model": llm_meta[1], "spec": None, "findings": [{
+                            "code": "llm_audit_error", "severity": "warn",
+                            "message": "LLM semantic audit failed.", "evidence": str(exc), "source": "llm",
+                        }]}
+                probe_res = None
+                if run_probes:
+                    try:
+                        probe_res = qa_probes.run_probes(
+                            t, runner=runner, llm=llm_client, timeout=args.timeout, max_mutants=args.max_mutants,
+                        )
+                    except (RuntimeError, ValueError) as exc:
+                        probe_res = {"mutants": {}, "alternative": None, "findings": [{
+                            "code": "probe_error", "severity": "warn",
+                            "message": "QA probe failed.", "evidence": str(exc), "source": "probe",
+                        }]}
+                failed |= taskqa.record(t, llm_audit=llm_res, probes=probe_res) == "fail"
         tasks.write(out, all_tasks, qa_report=args.action == "qa")
         return int(failed)
+    if args.synthesize_prompt:
+        from . import qa_llm
+
+        out = p(args.out) or config.load().out
+        try:
+            llm_client, _, _ = qa_llm.resolve_client(args.provider, args.model)
+        except qa_llm.MissingLLMConfig as exc:
+            print(str(exc))
+            return 1
+        try:
+            found = tasks.for_review(out)
+        except (ValueError, KeyError, OSError, TypeError) as exc:
+            print(f"Could not read exported tasks: {exc}")
+            return 1
+        rewritten = 0
+        for t in found:
+            if not t.get("followups"):
+                continue
+            try:
+                synth = qa_llm.synthesize_prompt(t, llm_client)
+            except (RuntimeError, ValueError):
+                continue
+            if synth and synth != t["problem_statement"]:
+                t.setdefault("original_problem_statement", t["problem_statement"])
+                t["problem_statement"] = synth
+                rewritten += 1
+        jsonl = tasks.write(out, found)
+        print(f"{len(found)} task(s) ({rewritten} prompt(s) synthesized) -> {jsonl}")
+        if args.harbor:
+            for t in found:
+                tasks.write_harbor(t, p(args.harbor))
+        return 0
     return tasks.run(p(args.out), p(args.harbor), args.explain)
 
 
@@ -532,6 +602,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", help="traces folder (default: from the config)")
     p.add_argument("--harbor", help="also write Harbor / Terminal-Bench task folders here")
     p.add_argument("--explain", action="store_true", help="say why each other session doesn't qualify")
+    p.add_argument("--synthesize-prompt", action="store_true", help="use an LLM to fold multi-turn followups into problem_statement")
+    p.add_argument("--provider", choices=["anthropic", "openai", "gemini"], help="LLM provider for --synthesize-prompt")
+    p.add_argument("--model", help="LLM model override for --synthesize-prompt")
     actions = p.add_subparsers(dest="action")
     for action in ("replay", "qa"):
         a = actions.add_parser(action, help="run paired controls" if action == "replay" else "audit task quality")
@@ -542,6 +615,12 @@ def main(argv: list[str] | None = None) -> int:
         a.add_argument("--container", action="store_true", help="use Docker or Podman for replay")
         if action == "qa":
             a.add_argument("--replay", action="store_true", help="run controls and repeat solved target checks")
+            a.add_argument("--llm", action="store_true", help="run blind-first LLM semantic audit (too-narrow / too-wide tests)")
+            a.add_argument("--provider", default=argparse.SUPPRESS, choices=["anthropic", "openai", "gemini"],
+                           help="LLM provider for --llm (default: auto-detect)")
+            a.add_argument("--model", default=argparse.SUPPRESS, help="LLM model override for --llm")
+            a.add_argument("--probes", action="store_true", help="run execution-verified mutation probes (and alt-solution probe with --llm)")
+            a.add_argument("--max-mutants", type=int, default=5, help="max mutation probes per task (default: 5)")
     p.set_defaults(fn=cmd_tasks)
 
     p = sub.add_parser("view", help="browse your traces in a local web page (only on this computer)")

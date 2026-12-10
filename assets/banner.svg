@@ -1,114 +1,131 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="t d">
   <title id="t">tracetap</title>
-  <desc id="d">Coding-agent sessions from Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Antigravity flow through tracetap into sessions, turns and steps Parquet tables.</desc>
+  <desc id="d">Coding-agent sessions from Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Antigravity flow through tracetap into Parquet traces, tool runs, Harbor RL tasks, and 3-tier QA.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0A0F1F"/>
-      <stop offset="1" stop-color="#121A36"/>
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#F8FAFC"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.72" cy="0.5" r="0.55">
-      <stop offset="0" stop-color="#2DD4BF" stop-opacity="0.16"/>
-      <stop offset="1" stop-color="#2DD4BF" stop-opacity="0"/>
+    <radialGradient id="indigoWash" cx="0.78" cy="0.48" r="0.46">
+      <stop offset="0" stop-color="#4F46E5" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#4F46E5" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#5EEAD4"/>
-      <stop offset="1" stop-color="#818CF8"/>
-    </linearGradient>
-    <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#818CF8" stop-opacity="0.15"/>
-      <stop offset="1" stop-color="#5EEAD4" stop-opacity="0.9"/>
-    </linearGradient>
-    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
-      <circle cx="1.5" cy="1.5" r="1.1" fill="#FFFFFF" fill-opacity="0.05"/>
+    <pattern id="gridDots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="#CBD5E1" fill-opacity="0.55"/>
     </pattern>
-    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="8"/>
+    <pattern id="hexDots" width="6" height="6" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="2.1" fill="#4F46E5"/>
+    </pattern>
+    <linearGradient id="flowIn" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#CBD5E1"/>
+      <stop offset="1" stop-color="#4F46E5"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0F172A" flood-opacity="0.05"/>
     </filter>
   </defs>
 
-  <rect width="1280" height="400" rx="18" fill="url(#bg)"/>
-  <rect width="1280" height="400" rx="18" fill="url(#dots)"/>
-  <rect width="1280" height="400" rx="18" fill="url(#glow)"/>
+  <!-- Canvas matching datamls.ai/app light surface + crisp border -->
+  <rect x="0.5" y="0.5" width="1279" height="399" rx="16" fill="url(#bg)" stroke="#E2E8F0"/>
+  <rect x="1" y="1" width="1278" height="398" rx="16" fill="url(#gridDots)"/>
+  <rect x="1" y="1" width="1278" height="398" rx="16" fill="url(#indigoWash)"/>
 
-  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif">
-    <!-- wordmark -->
-    <text x="72" y="168" font-size="76" font-weight="800" letter-spacing="-2" fill="#F8FAFC">trace<tspan fill="url(#accent)">tap</tspan></text>
-    <text x="74" y="214" font-size="23" font-weight="500" fill="#CBD5E1">Every coding-agent session, captured as Parquet</text>
-    <text x="74" y="244" font-size="23" font-weight="500" fill="#CBD5E1">for RL environments, reward models and evals.</text>
+  <g font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <!-- Top eyebrow badge -->
+    <rect x="64" y="54" width="178" height="28" rx="14" fill="#EEF2FF" stroke="#C7D2FE"/>
+    <circle cx="80" cy="68" r="4" fill="#4F46E5"/>
+    <text x="92" y="72.5" font-size="12" font-weight="600" fill="#312E81" letter-spacing="0.2">by DataMLS · Apache 2.0</text>
 
-    <!-- feature chips -->
-    <g font-size="14" font-weight="600" fill="#A5B4FC">
-      <rect x="72" y="282" width="118" height="32" rx="16" fill="#1E2547" stroke="#334155"/>
-      <text x="131" y="303" text-anchor="middle">stays local</text>
-      <rect x="200" y="282" width="138" height="32" rx="16" fill="#1E2547" stroke="#334155"/>
-      <text x="269" y="303" text-anchor="middle">secrets redacted</text>
-      <rect x="348" y="282" width="164" height="32" rx="16" fill="#1E2547" stroke="#334155"/>
-      <text x="430" y="303" text-anchor="middle">one-prompt install</text>
+    <!-- Editorial serif wordmark (Newsreader / Georgia) -->
+    <text x="64" y="160" font-family="'Newsreader', Georgia, 'Times New Roman', serif" font-size="80" font-weight="600" letter-spacing="-2" fill="#0F172A">trace<tspan fill="#4F46E5">tap</tspan></text>
+
+    <!-- Subtitle -->
+    <text x="66" y="206" font-size="21" font-weight="500" fill="#334155">Every coding-agent session, captured as Parquet</text>
+    <text x="66" y="235" font-size="21" font-weight="500" fill="#64748B">and compiled into verified Harbor RL tasks.</text>
+
+    <!-- Feature chips -->
+    <g font-size="13" font-weight="600">
+      <rect x="64"  y="276" width="102" height="32" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+      <text x="115" y="296.5" text-anchor="middle" fill="#0F172A">stays local</text>
+
+      <rect x="176" y="276" width="130" height="32" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+      <text x="241" y="296.5" text-anchor="middle" fill="#0F172A">secrets redacted</text>
+
+      <rect x="316" y="276" width="114" height="32" rx="16" fill="#EEF2FF" stroke="#C7D2FE"/>
+      <text x="373" y="296.5" text-anchor="middle" fill="#312E81">Harbor tasks</text>
+
+      <rect x="440" y="276" width="102" height="32" rx="16" fill="#ECFDF3" stroke="#A7F3D0"/>
+      <text x="491" y="296.5" text-anchor="middle" fill="#067647">3-tier QA ✓</text>
     </g>
 
-    <!-- agents -->
-    <g font-size="14.5" font-weight="600" fill="#E2E8F0">
-      <rect x="640" y="62"  width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
-      <text x="715" y="84"  text-anchor="middle">Claude Code</text>
-      <rect x="640" y="108" width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
-      <text x="715" y="130" text-anchor="middle">Codex</text>
-      <rect x="640" y="154" width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
-      <text x="715" y="176" text-anchor="middle">Cursor</text>
-      <rect x="640" y="200" width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
-      <text x="715" y="222" text-anchor="middle">Gemini CLI</text>
-      <rect x="640" y="246" width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
-      <text x="715" y="268" text-anchor="middle">OpenCode</text>
-      <rect x="640" y="292" width="150" height="34" rx="9" fill="#161F3F" stroke="#2B3765"/>
-      <text x="715" y="314" text-anchor="middle">Antigravity</text>
+    <!-- Agent pills -->
+    <g font-size="13.5" font-weight="600" fill="#0F172A" filter="url(#cardShadow)">
+      <rect x="614" y="54"  width="144" height="34" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+      <text x="686" y="75.5" text-anchor="middle">Claude Code</text>
+
+      <rect x="614" y="100" width="144" height="34" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+      <text x="686" y="121.5" text-anchor="middle">Codex</text>
+
+      <rect x="614" y="146" width="144" height="34" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+      <text x="686" y="167.5" text-anchor="middle">Cursor</text>
+
+      <rect x="614" y="192" width="144" height="34" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+      <text x="686" y="213.5" text-anchor="middle">Gemini CLI</text>
+
+      <rect x="614" y="238" width="144" height="34" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+      <text x="686" y="259.5" text-anchor="middle">OpenCode</text>
+
+      <rect x="614" y="284" width="144" height="34" rx="10" fill="#FFFFFF" stroke="#E2E8F0"/>
+      <text x="686" y="305.5" text-anchor="middle">Antigravity</text>
     </g>
 
-    <!-- converging flows -->
-    <g fill="none" stroke="url(#flow)" stroke-width="2" stroke-linecap="round">
-      <path d="M790 79  C 850 79,  850 194, 902 194"/>
-      <path d="M790 125 C 850 125, 850 194, 902 194"/>
-      <path d="M790 171 C 850 171, 850 194, 902 194"/>
-      <path d="M790 217 C 850 217, 850 194, 902 194"/>
-      <path d="M790 263 C 850 263, 850 194, 902 194"/>
-      <path d="M790 309 C 850 309, 850 194, 902 194"/>
+    <!-- Converging flows -->
+    <g fill="none" stroke="url(#flowIn)" stroke-width="1.75" stroke-linecap="round">
+      <path d="M758 71  C 812 71,  812 186, 864 186"/>
+      <path d="M758 117 C 812 117, 812 186, 864 186"/>
+      <path d="M758 163 C 812 163, 812 186, 864 186"/>
+      <path d="M758 209 C 812 209, 812 186, 864 186"/>
+      <path d="M758 255 C 812 255, 812 186, 864 186"/>
+      <path d="M758 301 C 812 301, 812 186, 864 186"/>
     </g>
 
-    <!-- tap node -->
-    <circle cx="940" cy="194" r="44" fill="#5EEAD4" fill-opacity="0.25" filter="url(#soft)"/>
-    <circle cx="940" cy="194" r="38" fill="#0E1530" stroke="url(#accent)" stroke-width="2.5"/>
-    <path d="M940 172 C 940 172, 925 190, 925 200 a15 15 0 0 0 30 0 C 955 190, 940 172, 940 172 Z" fill="url(#accent)"/>
-
-    <!-- out flows -->
-    <g fill="none" stroke="#5EEAD4" stroke-opacity="0.85" stroke-width="2" stroke-linecap="round">
-      <path d="M978 194 C 1010 194, 1010 112, 1040 112"/>
-      <path d="M978 194 L 1040 194"/>
-      <path d="M978 194 C 1010 194, 1010 276, 1040 276"/>
+    <!-- Center hub node (DataMLS isometric dotted hexagon inside crisp white circle) -->
+    <g filter="url(#cardShadow)">
+      <circle cx="904" cy="186" r="40" fill="#FFFFFF" stroke="#4F46E5" stroke-width="2"/>
+      <g transform="translate(882, 164) scale(1.375)">
+        <polygon points="16,1.5 29,9 29,23 16,30.5 3,23 3,9" fill="url(#hexDots)"/>
+        <polygon points="16,1.5 29,9 16,16.5 3,9" fill="#818CF8"/>
+      </g>
     </g>
 
-    <!-- parquet tables -->
-    <g>
-      <rect x="1040" y="84" width="168" height="56" rx="10" fill="#131B38" stroke="#2DD4BF" stroke-opacity="0.55"/>
-      <text x="1056" y="108" font-size="15" font-weight="700" fill="#F1F5F9">sessions</text>
-      <text x="1056" y="127" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#5EEAD4">.parquet</text>
-      <rect x="1146" y="98"  width="48" height="5" rx="2.5" fill="#334155"/>
-      <rect x="1146" y="108" width="36" height="5" rx="2.5" fill="#334155"/>
-      <rect x="1146" y="118" width="42" height="5" rx="2.5" fill="#334155"/>
-
-      <rect x="1040" y="166" width="168" height="56" rx="10" fill="#131B38" stroke="#2DD4BF" stroke-opacity="0.55"/>
-      <text x="1056" y="190" font-size="15" font-weight="700" fill="#F1F5F9">turns</text>
-      <text x="1056" y="209" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#5EEAD4">.parquet</text>
-      <rect x="1146" y="180" width="40" height="5" rx="2.5" fill="#334155"/>
-      <rect x="1146" y="190" width="48" height="5" rx="2.5" fill="#334155"/>
-      <rect x="1146" y="200" width="30" height="5" rx="2.5" fill="#334155"/>
-
-      <rect x="1040" y="248" width="168" height="56" rx="10" fill="#131B38" stroke="#2DD4BF" stroke-opacity="0.55"/>
-      <text x="1056" y="272" font-size="15" font-weight="700" fill="#F1F5F9">steps</text>
-      <text x="1056" y="291" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="#5EEAD4">.parquet</text>
-      <rect x="1146" y="262" width="46" height="5" rx="2.5" fill="#334155"/>
-      <rect x="1146" y="272" width="34" height="5" rx="2.5" fill="#334155"/>
-      <rect x="1146" y="282" width="48" height="5" rx="2.5" fill="#334155"/>
+    <!-- Outgoing flows -->
+    <g fill="none" stroke="#4F46E5" stroke-opacity="0.7" stroke-width="1.75" stroke-linecap="round">
+      <path d="M944 186 C 976 186, 976 76,  1006 76"/>
+      <path d="M944 186 C 976 186, 976 150, 1006 150"/>
+      <path d="M944 186 C 976 186, 976 224, 1006 224"/>
+      <path d="M944 186 C 976 186, 976 298, 1006 298"/>
     </g>
 
-    <!-- footer caption -->
-    <text x="1208" y="360" text-anchor="end" font-size="13" fill="#64748B">prompts · reasoning · tool calls · results · your feedback · final repo state</text>
+    <!-- Output cards -->
+    <g filter="url(#cardShadow)">
+      <rect x="1006" y="48" width="214" height="56" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+      <text x="1024" y="72" font-size="14.5" font-weight="700" fill="#0F172A">traces</text>
+      <text x="1024" y="91" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" fill="#4F46E5">sessions · turns · steps</text>
+
+      <rect x="1006" y="122" width="214" height="56" rx="12" fill="#FFFFFF" stroke="#E2E8F0"/>
+      <text x="1024" y="146" font-size="14.5" font-weight="700" fill="#0F172A">tool_runs</text>
+      <text x="1024" y="165" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" fill="#4F46E5">test · build · EDA timing</text>
+
+      <rect x="1006" y="196" width="214" height="56" rx="12" fill="#FFFFFF" stroke="#C7D2FE"/>
+      <text x="1024" y="220" font-size="14.5" font-weight="700" fill="#0F172A">RL tasks</text>
+      <text x="1024" y="239" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" fill="#312E81">Harbor · sealed .git</text>
+
+      <rect x="1006" y="270" width="214" height="56" rx="12" fill="#ECFDF3" stroke="#A7F3D0"/>
+      <text x="1024" y="294" font-size="14.5" font-weight="700" fill="#067647">3-tier QA</text>
+      <text x="1024" y="313" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" fill="#047857">replay · mutants · audit</text>
+    </g>
+
+    <!-- Footer caption -->
+    <text x="1220" y="366" text-anchor="end" font-size="12.5" font-weight="500" fill="#64748B">start state · clean diffs · EDA timing · paired replay · mutation probes · blind-first audit</text>
   </g>
 </svg>

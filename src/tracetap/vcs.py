@@ -198,15 +198,19 @@ class _Git:
             t = when.timestamp()
             return next((sha for ts, sha, _ in entries if ts <= t), None)
 
+        rev_start = rev_at(started_at)
+        start_ts = started_at.timestamp() if started_at is not None else None
         changes = []
         for ts, sha, msg in entries:
             action, _, subject = msg.partition(": ")
             is_merge = action.startswith("merge ") and "Merge made" in subject
             if action.startswith(_COMMIT_ACTIONS) or is_merge:
+                if rev_start and start_ts is not None and sha == rev_start and ts <= start_ts:
+                    continue
                 changes.append(Change(sha, _to_dt(ts), "merge" if is_merge else action, subject or None))
         commits, turns = _assign(changes, started_at, ended_at, turn_starts, rev_at)
         end = (ended_at + dt.timedelta(seconds=COMMIT_GRACE_S)) if ended_at else None
-        session = {**ident, "vcs_revision_start": rev_at(started_at), "vcs_revision_end": rev_at(end), "session_commits": commits}
+        session = {**ident, "vcs_revision_start": rev_start, "vcs_revision_end": rev_at(end), "session_commits": commits}
         return {"session": session, "turns": turns}
 
 
@@ -268,7 +272,8 @@ class _Perforce:
 
     @classmethod
     def provenance(cls, cwd, ident, started_at, ended_at, turn_starts) -> dict:
-        client = ident.pop("_client")
+        client = ident["_client"]
+        public_ident = {k: v for k, v in ident.items() if k != "_client"}
         have = cls._tags(cls._p4(cwd, "changes", "-m1", "-s", "submitted", os.path.join(cwd, "...#have")))
         changes = []
         for r in cls._tags(cls._p4(cwd, "changes", "-s", "submitted", "-c", client, "-m", "500")):
@@ -282,5 +287,5 @@ class _Perforce:
         end = commits[-1]["revision"] if commits else start
         for t in turns.values():
             t["vcs_revision_end"] = t["commits"][-1] if t["commits"] else None
-        session = {**ident, "vcs_revision_start": None if commits else start, "vcs_revision_end": end, "session_commits": commits}
+        session = {**public_ident, "vcs_revision_start": None if commits else start, "vcs_revision_end": end, "session_commits": commits}
         return {"session": session, "turns": turns}

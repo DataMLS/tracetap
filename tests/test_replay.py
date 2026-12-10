@@ -69,6 +69,7 @@ def test_start_diff_output_and_clean_controls(task):
     task["start_diff"] = "diff --git a/extra b/extra\nnew file mode 100644\n--- /dev/null\n+++ b/extra\n@@ -0,0 +1 @@\n+hello\n"
     task["PASS_TO_PASS"][0]["cmd"] = "test -f extra && test ! -e first && touch first"
     task["FAIL_TO_PASS"][0]["cmd"] = "printf '%05000d\\n' 0; echo 'WNS: +0.041 ns'; grep -qx after state"
+    task["FAIL_TO_PASS"][0]["category"] = "eda"
     result = replay.replay(task)
     assert result["verdict"] == "verified"
     row = result["solved"][0]
@@ -156,3 +157,24 @@ def test_command_not_found_is_a_missing_tool_not_a_failing_check(task, monkeypat
     task["FAIL_TO_PASS"] = [{"cmd": "no-such-tool-anywhere --version", "category": "test"}]
     r = replay.replay(task, timeout=30)
     assert r["verdict"] == "toolchain_missing" and "wasn't found" in r["message"] and not r["solved"]
+
+
+def test_a_session_that_commits_its_fix(env, repo):
+    """Nothing is uncommitted at the end, so the recorded end diff is empty: the commits are the solution."""
+    root, base, diff = repo
+    git = lambda *a: subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@local", *a], cwd=root, text=True).strip()  # noqa: E731
+    (root / "state").write_text("after\n")
+    git("commit", "-qam", "fix the state")
+    head = git("rev-parse", "HEAD")
+    try:
+        s = Session()
+        s.you("make test fails: fix the state file")
+        s.run("make test", err=True)
+        s.run("make test")
+        s.write(repo_root=str(root), start_git_head=base, end_git_diff="",
+                session_commits=[{"revision": head, "timestamp": None, "action": "commit", "subject": "fix the state", "turn_index": 0}])
+        (task,), _ = tasks.collect(config.load().out)
+        assert "+after" in task["patch"] and task["patch_uncommitted"] == ""
+        assert replay.replay(task, timeout=60)["verdict"] == "verified"
+    finally:
+        git("reset", "-q", "--hard", base)  # the fixture checks the checkout is as it was

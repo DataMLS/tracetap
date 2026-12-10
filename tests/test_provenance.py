@@ -199,3 +199,115 @@ def test_schema_upgrade_rewrites_once(env, monkeypatch):
     monkeypatch.setattr(schema, "SCHEMA_VERSION", schema.SCHEMA_VERSION + 1)
     assert sync(config.load(), ["claude-code"]) == {"claude-code": 1}
     assert sync(config.load(), ["claude-code"]) == {"claude-code": 0}
+
+
+def test_snapshot_captures_untracked_without_mutating_index(tmp_path):
+    from tracetap import gitinfo
+
+    repo = tmp_path / "repo"
+    _repo(repo)
+    # Remove origin and add a non-origin remote to test remote fallback too
+    _git(repo, "remote", "remove", "origin")
+    _git(repo, "remote", "add", "upstream", "https://tok:sec@github.com/DataMLS/TraceTap.git")
+    (repo / ".gitignore").write_text("ignored.txt\n")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-q", "-m", "gitignore", at=T0 - 100)
+
+    (repo / "new.v").write_text("module new_mod; endmodule\n")
+    (repo / "ignored.txt").write_text("should not appear\n")
+    (repo / "bin.dat").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00")
+    (repo / "huge.txt").write_text("x" * (300 * 1024))
+
+    index_file = repo / ".git" / "index"
+    index_before = index_file.read_bytes()
+    status_before = _git(repo, "status", "--porcelain")
+
+    snap = gitinfo.snapshot(str(repo), phase="end")
+    assert snap is not None
+    assert "module new_mod; endmodule" in snap["end_git_diff"]
+    assert "new.v" in snap["end_git_diff_stat"]
+    assert "ignored.txt" not in snap["end_git_diff"]
+    assert "bin.dat" not in snap["end_git_diff"]
+    assert "huge.txt" not in snap["end_git_diff"]
+    assert snap["git_repo_url"] == "https://github.com/DataMLS/TraceTap.git"
+    assert index_file.read_bytes() == index_before
+    assert _git(repo, "status", "--porcelain") == status_before
+
+
+def test_snapshot_unborn_head(tmp_path):
+    from tracetap import gitinfo
+
+    repo = tmp_path / "unborn"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "hello.txt").write_text("hello unborn\n")
+
+    index_file = repo / ".git" / "index"
+    assert not index_file.exists()
+
+    snap = gitinfo.snapshot(str(repo), phase="start")
+    assert snap is not None
+    assert snap["start_git_head"] is None
+    assert snap["start_git_dirty_files"] == 1
+    assert "hello unborn" in snap["start_git_diff"]
+    assert not index_file.exists()
+
+
+def test_is_ancestor(tmp_path):
+    from tracetap import gitinfo
+
+    repo = tmp_path / "repo"
+    c1 = _repo(repo)
+    (repo / "a.v").write_text("module a; wire w; endmodule\n")
+    _git(repo, "commit", "-qam", "c2", at=T0 - 10)
+    c2 = _git(repo, "rev-parse", "HEAD")
+
+    assert gitinfo.is_ancestor(str(repo), c1, c2) is True
+    assert gitinfo.is_ancestor(str(repo), c2, c1) is False
+    assert gitinfo.is_ancestor(str(repo), c1, "deadbeef" * 5) is None
+    assert gitinfo.is_ancestor(str(tmp_path), c1, c2) is None
+
+
+def test_perforce_provenance_cache_reuse(env, monkeypatch):
+    import datetime as dt
+
+    bindir, ws = env / "bin2", env / "p4ws2"
+    bindir.mkdir()
+    ws.mkdir()
+    p4 = bindir / "p4"
+    p4.write_text(FAKE_P4)
+    p4.chmod(p4.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("P4CLIENT", "ws-chip")
+    monkeypatch.setenv("ROOT", str(ws))
+
+    t0 = dt.datetime.fromtimestamp(T0, tz=dt.timezone.utc)
+    t1 = dt.datetime.fromtimestamp(T0 + 60, tz=dt.timezone.utc)
+    first = vcs.provenance(str(ws), t0, t1, [(0, t0)])
+    second = vcs.provenance(str(ws), t0, t1, [(0, t0)])
+    assert first is not None and second is not None
+    assert "_client" not in first["session"] and "_client" not in second["session"]
+    assert first["session"]["vcs_revision_end"] == second["session"]["vcs_revision_end"] == "101"
+
+
+def test_git_provenance_excludes_start_commit_within_clock_skew(tmp_path):
+    import datetime as dt
+
+    repo = tmp_path / "skew"
+    _repo(repo)
+    # Commit 1 second before session start (within _CLOCK_SKEW_S = 2)
+    (repo / "a.v").write_text("module a; wire pre; endmodule\n")
+    _git(repo, "commit", "-qam", "pre-session", at=T0 - 1)
+    pre = _git(repo, "rev-parse", "HEAD")
+    # Commit during session
+    (repo / "a.v").write_text("module a; wire post; endmodule\n")
+    _git(repo, "commit", "-qam", "in-session", at=T0 + 5)
+    post = _git(repo, "rev-parse", "HEAD")
+
+    t0 = dt.datetime.fromtimestamp(T0, tz=dt.timezone.utc)
+    t1 = dt.datetime.fromtimestamp(T0 + 30, tz=dt.timezone.utc)
+    prov = vcs.provenance(str(repo), t0, t1, [(0, t0)])
+    assert prov is not None
+    assert prov["session"]["vcs_revision_start"] == pre
+    assert [c["revision"] for c in prov["session"]["session_commits"]] == [post]
+    assert prov["turns"][0]["commits"] == [post]

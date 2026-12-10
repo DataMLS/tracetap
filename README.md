@@ -76,23 +76,26 @@ It only reads your Parquet files, and only you can open it:
 ## Turning sessions into RL tasks
 
 ```bash
-tracetap tasks                  # writes <traces>/tasks/<agent>/<day>/<session>.json and tasks/tasks.jsonl
-tracetap tasks --explain        # also says why the other sessions don't qualify
-tracetap tasks --harbor DIR     # also writes Harbor / Terminal-Bench task folders
+tracetap tasks                        # writes <traces>/tasks/<agent>/<day>/<session>.json and tasks/tasks.jsonl
+tracetap tasks --explain              # also says why the other sessions don't qualify
+tracetap tasks --harbor DIR           # also writes Harbor / Terminal-Bench task folders
+tracetap tasks --synthesize-prompt    # optional: use an LLM to fold follow-up requirements into problem_statement
 ```
 
 A task is what SWE-bench-style pipelines build from pull requests: a repository at a starting commit, a request, and checks that failed before the change and pass after it. tracetap already has all three for your sessions, so a session becomes a task when:
 
-- its repository and starting commit are known (the start state is that commit plus your uncommitted changes);
-- it changed something;
-- at least one test, build or EDA command failed and the same command passed later (`FAIL_TO_PASS`). Commands that always passed are kept as `PASS_TO_PASS`. A command you cut off with Esc counts as neither.
+- its repository and starting commit are known (the start state is that commit plus your uncommitted and untracked changes);
+- it changed something (computed as a clean delta on top of `start_diff`);
+- at least one test, build or EDA command started failing and passed later (`FAIL_TO_PASS`, matched canonically across benign display flags, runners, and narrow→broad test runs). Commands that started passing and ended passing are kept as `PASS_TO_PASS`. A command you cut off with Esc counts as neither.
 
 Tasks use SWE-bench's field names (`instance_id`, `repo`, `base_commit`, `problem_statement`, `patch`, `FAIL_TO_PASS`, `PASS_TO_PASS`), with commands in place of test names. Also:
 
-- The prompt is your first message only. Your later messages are kept as `followups`, outside the prompt, because they often describe the fix.
+- The prompt is your first message only. Your later messages are kept as `followups`, outside the prompt, because they often describe the fix. Use `--synthesize-prompt` to fold substantive follow-ups into a leak-checked specification.
 - `environment.requires` lists the tools the checks need (for example `vivado@2024.2`). Licensed tools aren't bundled.
-- `quality` flags a prompt that contains part of the fix, and a diff in which tracetap redacted a secret.
-- The Harbor environment rebuilds the start state with its git history sealed, so the fix can't be read from `.git`.
+- `quality` flags leaked fixes, redacted or truncated diffs, trailing regressions, and overlapping concurrent sessions.
+- The Harbor environment rebuilds the start state with its git history sealed, infers open-source toolchain layers from `requires`, splits test hunks into a read-only `tests/test.diff`, restores protected test files from sealed `HEAD` before grading, and enforces `pass_if` metric thresholds (such as `wns_ns >= 0`).
+
+See [`examples/fpga-demo/`](examples/fpga-demo/README.md) for a self-contained 17-second FPGA timing-closure demo (`yosys` + `verilator` + `iverilog`).
 
 Tasks are written inside your traces folder and sync only where your traces sync:
 
@@ -106,26 +109,33 @@ tracetap tasks replay --only INSTANCE_ID
 tracetap tasks replay --container --timeout 600 --yes
 ```
 
-Replay prints the recorded shell commands and asks before running them. Noninteractive runs require `--yes`. By default it clones `environment.repo_root` into temporary directories and runs Bash with your local tools and permissions. Review the commands first. A temporary clone protects the starting checkout from replay's git operations, but shell commands can still access your computer. Replay skips farm submissions and redacted patches, reports missing tools, and allows 1,800 seconds per command by default.
+Replay prints the recorded shell commands and asks before running them. Noninteractive runs require `--yes`. By default it clones `environment.repo_root` into temporary directories and runs Bash with your local tools and permissions (with LLM API keys scrubbed from the environment). Review the commands first. A temporary clone protects the starting checkout from replay's git operations, but shell commands can still access your computer. Replay skips farm submissions and redacted or truncated patches, reports missing tools, and allows 1,800 seconds per command by default.
 
-The start control applies `start_diff` to `base_commit`. Every target check must fail and every regression check must pass. The oracle-assisted control starts fresh, applies the reference patch, and expects every check to pass. `quality.replay` records the verdict, exit codes, timings, measurements and output tails. Use `--container` to run the Harbor scripts with Docker or Podman. The image needs the project's tools and access to its repository.
+The start control applies `start_diff` to `base_commit`. Every target check must fail and every regression check must pass. The oracle-assisted control starts fresh, applies the reference patch, and expects every check to pass (including any `pass_if` metric thresholds). `quality.replay` records the verdict, exit codes, timings, measurements and output tails. Use `--container` to run the Harbor scripts with Docker or Podman. The image needs the project's tools and access to its repository.
 
 ### Metrics
 
-Each check's `metrics.start` and `metrics.end` come from its first failing and last passing output. An empty object means no measurement was available. Parsers recognize Vivado timing, Yosys cell counts and pytest, Cargo and Go test summaries. A timing check can carry a `pass_if` goal of WNS ≥ 0 ns and a `reward.shaped` entry with both observed values. Replay grades the command's exit code.
+Each check's `metrics.start` and `metrics.end` come from its first failing and last passing output (with ANSI color codes stripped). Parsers recognize Vivado/OpenSTA/OpenROAD timing (`WNS`, `TNS`, `WHS`, `THS`, failing endpoints), `nextpnr` Fmax, Yosys cell counts, SymbiYosys (`sby`), `cocotb`, UVM, and `pytest`, `unittest`, `cargo test`/`nextest`, `go test`, `ctest`, Jest, Vitest, Mocha, and Bun test summaries. A timing check carries a `pass_if` goal of `wns_ns >= 0` (enforced in both local replay and Harbor), and `reward.shaped` records test pass-ratio deltas and timing metrics.
 
 ### Feedback for a judge
 
-The `judge` block gives a downstream judge low-trust signals from interruptions, corrections, commits and the last tool result. Its rubric quotes follow-up requirements, corrections and approvals with their turn numbers. These are heuristics. tracetap makes no LLM calls and keeps the reward independent of this feedback.
+The `judge` block gives a downstream judge low-trust signals from interruptions, corrections, commits and the last tool result. Its rubric quotes follow-up requirements, corrections and approvals with their turn numbers. These are deterministic heuristics and keep the reward independent of this feedback.
 
-### Task QA
+### Task QA (3 tiers)
 
 ```bash
-tracetap tasks qa
-tracetap tasks qa --replay --yes
+tracetap tasks qa                                      # Tier 1: deterministic hygiene (fast, no shell execution)
+tracetap tasks qa --replay --probes --yes              # Tier 1 + paired replay/flakiness + Tier 3 mutation probes
+tracetap tasks qa --replay --probes --llm --yes        # All 3 tiers (+ blind-first LLM audit & alt-solution probe)
 ```
 
-QA audits the exported prompt, checks, tool requirements and available controls. It prints findings with evidence, saves them under `quality.qa`, and writes one result per audited task to `tasks/qa.jsonl`. A failing audit exits with status 1. Plain QA runs no shell checks. Requesting replay also runs each solved target check a second time and flags a changed pass/fail result as flaky. Rebuilding tasks keeps replay and QA results while the task content matches.
+QA audits tasks across three tiers, saves findings under `quality.qa`, and writes one result per audited task to `tasks/qa.jsonl` (exiting 1 on any `fail`):
+
+1. **Tier 1 — Deterministic hygiene & paired replay:** checks prompt anchors, leaked fixes, unreviewed follow-ups, test files created/modified in the patch, redacted/truncated diffs, overlapping checks, and (with `--replay`) paired start/solved controls repeated twice to catch flakiness.
+2. **Tier 2 — Blind-first LLM semantic audit (`--llm`):** two-pass audit using Anthropic, OpenAI, or Gemini (`--provider`, `--model`, or env auto-detection). Pass 1 reads only the participant prompt and start file list; Pass 2 compares that blind spec against the verifier, test code, and patch to flag `too_narrow`, `too_wide`, `ambiguous_spec`, and `weak_test_semantic` defects with root causes.
+3. **Tier 3 — Execution-verified probes (`--probes`):** mutates/drops parts of the reference patch in fresh clones (`--max-mutants`, default 5) and flags `mutant_survived` with a `mutation_score` if a broken patch still passes `FAIL_TO_PASS`. Combined with `--llm`, also generates a blind alternative solution, executes it against the verifier, and flags execution-verified `alt_solution_rejected` defects.
+
+Rebuilding tasks keeps replay and QA results while the task content matches.
 
 ## Pausing, storage, turning it off
 
