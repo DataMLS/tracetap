@@ -167,6 +167,9 @@ def run() -> int:
     from . import datamls
 
     print(f"datamls       {' '.join(datamls.status_line(cfg, live=True))}")
+    from . import s3sync
+
+    print(f"s3            {' '.join(s3sync.status_line(cfg))}")
     print()
 
     rows = agent_rows()

@@ -4,7 +4,7 @@
 
 # tracetap
 
-tracetap saves your coding-agent sessions as Parquet files in a folder you choose and, once you pair it, sends them to your own [DataMLS](https://datamls.ai) vault. Each session records your prompts, what the agent thought, said and did, and how you replied. The data is meant for building RL environments.
+tracetap saves your coding-agent sessions as Parquet files in a folder you choose, on your computer. Optionally, it also syncs them to your own S3 bucket, or to your [DataMLS](https://datamls.ai) vault for storage. Each session records your prompts, what the agent thought, said and did, and how you replied. The data is meant for building RL environments.
 
 It works with Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Antigravity.
 
@@ -17,22 +17,22 @@ Install tracetap from https://github.com/DataMLS/tracetap (read its README) and 
 Then configure it with me: if you can invoke slash commands, run `/tracetap configure`. Otherwise run
 `tracetap configure --json`, ask me which folder to save traces in (offer its `output_dir` as the default) and which
 of the listed coding agents to capture (as a checklist or numbered list), then apply my answers with
-`tracetap configure --out <folder> --only <comma-separated agents>`. Then, unless I say no, pair it with my DataMLS
-vault: run `tracetap connect --json --no-wait`, show me the link and code, and after I approve run
-`tracetap connect --wait --json`. Finally show me `tracetap doctor`.
+`tracetap configure --out <folder> --only <comma-separated agents>`. Then ask me whether to also sync traces to my
+DataMLS vault (default no). Only if I say yes, run `tracetap connect --json --no-wait`, show me the link and code, and
+after I approve run `tracetap connect --wait --json`. Finally show me `tracetap doctor`.
 ```
 
-Setup asks you three things: where to save traces (default `~/agent-traces`), which coding agents to capture, and whether to send traces to your DataMLS vault (yes by default). It then hooks the agents you picked, starts the background watcher, backfills your history and, if you said yes, pairs this computer with DataMLS. Agents with a picker, like Claude Code, show a form with checkboxes; others, like Codex, ask in chat.
+Setup asks you three things: where to save traces (default `~/.tracetap/traces`), which coding agents to capture, and, optionally, whether to also sync traces to your own S3 bucket or your DataMLS vault (no by default: traces stay on your computer). It then hooks the agents you picked, starts the background watcher, backfills your history and, only if you said yes, pairs this computer with DataMLS. Agents with a picker, like Claude Code, show a form with checkboxes; others, like Codex, ask in chat.
 
 To change these later, type `/tracetap configure` in your agent (Codex: `/prompts:tracetap configure`) or run `tracetap configure` in a terminal.
 
-Traces are written to your folder first, with secrets redacted. They leave your computer only for your own DataMLS vault, after you approve this computer and sign that bucket's agreement. To keep everything local, answer no or run `tracetap configure --no-datamls`. Redaction is best effort, so review the data before you share it.
+Traces are written to your folder, with secrets redacted, and by default never leave your computer. If you opt in to DataMLS sync, they go only to your own DataMLS vault, after you approve this computer and sign that bucket's agreement. To stop syncing, run `tracetap configure --no-datamls`. Redaction is best effort, so review the data before you share it.
 
 ## Choosing which agents to capture
 
 ```bash
 tracetap configure                         # asks for the folder, then lists your agents to toggle
-tracetap configure --out ~/agent-traces --only claude-code,cursor
+tracetap configure --out ~/.tracetap/traces --only claude-code,cursor
 tracetap configure --enable codex          # or --disable codex
 ```
 
@@ -56,6 +56,76 @@ cursor       ✗ not hooked (`tracetap install cursor`) never          never
 ```
 
 **It survives restarts.** The hooks live in each agent's own config files, and the watcher is a login service (launchd on macOS, systemd on Linux) that starts again on its own. Restart Cursor once after installing so it loads its hook.
+
+## Browsing your traces
+
+```bash
+tracetap view          # opens your traces in the browser
+```
+
+A local page to read your sessions:
+- **Trajectory:** every prompt, reasoning step, tool call (with its input and output) and reply, grouped by turn, with errors and interruptions marked.
+- **Tool runs:** builds, tests and EDA runs, with their results and artifacts.
+- **Start & outcome:** the repo state the session started from, its commits, and the final diff.
+
+It only reads your Parquet files, and only you can open it:
+- It listens on `127.0.0.1` and needs the one-time link it prints.
+- It refuses requests that don't come from `localhost`.
+- It shows trace content as text, never as HTML.
+
+## Turning sessions into RL tasks
+
+```bash
+tracetap tasks                  # writes <traces>/tasks/<agent>/<day>/<session>.json and tasks/tasks.jsonl
+tracetap tasks --explain        # also says why the other sessions don't qualify
+tracetap tasks --harbor DIR     # also writes Harbor / Terminal-Bench task folders
+```
+
+A task is what SWE-bench-style pipelines build from pull requests: a repository at a starting commit, a request, and checks that failed before the change and pass after it. tracetap already has all three for your sessions, so a session becomes a task when:
+
+- its repository and starting commit are known (the start state is that commit plus your uncommitted changes);
+- it changed something;
+- at least one test, build or EDA command failed and the same command passed later (`FAIL_TO_PASS`). Commands that always passed are kept as `PASS_TO_PASS`. A command you cut off with Esc counts as neither.
+
+Tasks use SWE-bench's field names (`instance_id`, `repo`, `base_commit`, `problem_statement`, `patch`, `FAIL_TO_PASS`, `PASS_TO_PASS`), with commands in place of test names. Also:
+
+- The prompt is your first message only. Your later messages are kept as `followups`, outside the prompt, because they often describe the fix.
+- `environment.requires` lists the tools the checks need (for example `vivado@2024.2`). Licensed tools aren't bundled.
+- `quality` flags a prompt that contains part of the fix, and a diff in which tracetap redacted a secret.
+- The Harbor environment rebuilds the start state with its git history sealed, so the fix can't be read from `.git`.
+
+Tasks are written inside your traces folder and sync only where your traces sync:
+
+- **Your S3 bucket:** to `<prefix><computer>/tasks/<agent>/<YYYY-MM-DD>/<session>.json`.
+- **DataMLS:** into the same day's dataset as the traces, once your DataMLS server accepts task files. Until then they wait on your computer, and your traces upload as usual.
+
+### Replay
+
+```bash
+tracetap tasks replay --only INSTANCE_ID
+tracetap tasks replay --container --timeout 600 --yes
+```
+
+Replay prints the recorded shell commands and asks before running them. Noninteractive runs require `--yes`. By default it clones `environment.repo_root` into temporary directories and runs Bash with your local tools and permissions. Review the commands first. A temporary clone protects the starting checkout from replay's git operations, but shell commands can still access your computer. Replay skips farm submissions and redacted patches, reports missing tools, and allows 1,800 seconds per command by default.
+
+The start control applies `start_diff` to `base_commit`. Every target check must fail and every regression check must pass. The oracle-assisted control starts fresh, applies the reference patch, and expects every check to pass. `quality.replay` records the verdict, exit codes, timings, measurements and output tails. Use `--container` to run the Harbor scripts with Docker or Podman. The image needs the project's tools and access to its repository.
+
+### Metrics
+
+Each check's `metrics.start` and `metrics.end` come from its first failing and last passing output. An empty object means no measurement was available. Parsers recognize Vivado timing, Yosys cell counts and pytest, Cargo and Go test summaries. A timing check can carry a `pass_if` goal of WNS ≥ 0 ns and a `reward.shaped` entry with both observed values. Replay grades the command's exit code.
+
+### Feedback for a judge
+
+The `judge` block gives a downstream judge low-trust signals from interruptions, corrections, commits and the last tool result. Its rubric quotes follow-up requirements, corrections and approvals with their turn numbers. These are heuristics. tracetap makes no LLM calls and keeps the reward independent of this feedback.
+
+### Task QA
+
+```bash
+tracetap tasks qa
+tracetap tasks qa --replay --yes
+```
+
+QA audits the exported prompt, checks, tool requirements and available controls. It prints findings with evidence, saves them under `quality.qa`, and writes one result per audited task to `tasks/qa.jsonl`. A failing audit exits with status 1. Plain QA runs no shell checks. Requesting replay also runs each solved target check a second time and flags a changed pass/fail result as flaky. Rebuilding tasks keeps replay and QA results while the task content matches.
 
 ## Pausing, storage, turning it off
 
@@ -142,16 +212,16 @@ Each file is rewritten atomically whenever its session grows, so re-running is i
 
 ```sql
 -- duckdb
-select agent, count(*), sum(num_tool_calls) from '~/agent-traces/sessions/**/*.parquet' group by 1;
+select agent, count(*), sum(num_tool_calls) from '~/.tracetap/traces/sessions/**/*.parquet' group by 1;
 
 -- (prompt, response, user's next message) triples for reward modelling
 select user_prompt, assistant_response, next_user_message, interrupted, num_tool_errors
-from '~/agent-traces/turns/**/*.parquet' where next_user_message is not null;
+from '~/.tracetap/traces/turns/**/*.parquet' where next_user_message is not null;
 ```
 
 ```python
 import pandas as pd
-steps = pd.read_parquet("~/agent-traces/steps")   # pyarrow reads the whole tree
+steps = pd.read_parquet("~/.tracetap/traces/steps")   # pyarrow reads the whole tree
 ```
 
 ### `steps` (the trajectory)
@@ -184,7 +254,7 @@ For git this is read from the repo's reflog when the session is ingested, so it 
 ```sql
 -- which sessions produced this commit?
 select s.session_id, s.agent, c.turn_index
-from '~/agent-traces/sessions/**/*.parquet' s, unnest(s.session_commits) as t(c)
+from '~/.tracetap/traces/sessions/**/*.parquet' s, unnest(s.session_commits) as t(c)
 where s.repo_id = 'github.com/datamls/tracetap' and c.revision = '6d91099...';
 ```
 
@@ -202,7 +272,7 @@ One row per shell command whose program is a test runner (pytest, cargo/go test,
 `~/.config/tracetap/config.toml` (written by `tracetap init`):
 
 ```toml
-output_dir = "/Users/me/agent-traces"
+output_dir = "/Users/me/.tracetap/traces"
 enabled = true           # false = paused (tracetap pause / resume)
 max_output_gb = 0        # stop writing at this size (0 = no limit)
 disabled_agents = []     # e.g. ["cursor"] to never capture an agent
@@ -211,7 +281,7 @@ include_raw = false      # keep each original record in steps.raw (bigger, but r
 capture_git = true       # repo identity, start/end state and the commits each session made
 capture_tool_runs = true # tool_runs table
 max_artifact_hash_mb = 32
-upload_to_datamls = true # send traces to your DataMLS vault once paired (`tracetap connect`)
+upload_to_datamls = false # also sync traces to your DataMLS vault (opt in; `tracetap connect` turns it on)
 datamls_url = "https://datamls.ai"
 max_diff_chars = 500000
 max_field_chars = 0      # truncate huge tool outputs (0 = keep everything)
@@ -220,9 +290,44 @@ include_sidechains = true
 
 Environment overrides: `TRACETAP_OUT`, `TRACETAP_CONFIG`, `TRACETAP_STATE_DIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_HOME`, `ANTIGRAVITY_HOME`, `OPENCODE_DATA_DIR`.
 
+## Your own S3 bucket
+
+tracetap can also sync traces to an S3 bucket you own (or R2, MinIO or GCS through their S3 APIs). It's off by default.
+
+```bash
+pipx inject tracetap boto3          # or install 'tracetap[s3]'
+tracetap configure --s3 s3://my-bucket/agent-traces/ --s3-region us-east-1 [--s3-profile tracetap] [--s3-kms-key <key arn>]
+tracetap configure --s3 s3://my-bucket/traces/ --s3-endpoint-url https://<account>.r2.cloudflarestorage.com   # R2
+tracetap configure --no-s3          # stop syncing
+```
+
+`--s3` writes one small test object (`<prefix><computer>/.tracetap-check`) first, and only turns sync on if that works. Files then go to `<prefix><computer>/<table>/<agent>/<YYYY-MM-DD>/<file>.parquet`, the same layout as your local folder. When a session grows, its file uploads again and replaces the earlier copy.
+
+**Credentials.** tracetap never stores AWS keys. It uses the standard AWS chain (environment variables, `--s3-profile` or your default profile, SSO, `credential_process`, instance roles).
+
+**Give it write-only access.** tracetap only ever calls `PutObject`, so it needs no read, list or delete permissions. A user or role for tracetap:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::my-bucket/agent-traces/*"},
+    {"Effect": "Allow", "Action": ["kms:GenerateDataKey"], "Resource": "<key arn, only with --s3-kms-key>"}
+  ]
+}
+```
+
+**Harden the bucket.**
+- Keep Block Public Access on, and set object ownership to "bucket owner enforced".
+- Add a bucket policy that denies requests without TLS (`aws:SecureTransport` = `false`).
+- Turn on versioning, so overwritten or deleted copies can be recovered.
+- Optionally, use Object Lock to make copies immutable.
+
+Every upload asks for server-side encryption (SSE-S3, or SSE-KMS with `--s3-kms-key`) and sends a SHA-256 checksum, so S3 rejects a corrupted upload. Errors are logged without credentials or request headers.
+
 ## DataMLS
 
-tracetap sends traces to your own DataMLS vault. This is on by default and starts only after you pair this computer:
+tracetap can also sync traces to your own DataMLS vault for storage. This is off by default (traces stay on your computer); pairing this computer turns it on:
 
 ```bash
 tracetap connect        # shows a link and a code; approve them in DataMLS and pick a bucket
@@ -245,7 +350,7 @@ Pairing works like `gh auth login`: tracetap shows a code, you approve it at dat
 
 ## Privacy
 
-Traces are written to your folder first, with secrets redacted (best effort). They leave your computer only for your own DataMLS vault, after you approve the computer and sign the bucket's agreement (see above). Traces can still contain code, file contents, paths and secrets that the redaction patterns miss, so **review the data before you share it**, or run `tracetap configure --no-datamls` to keep everything local.
+Traces are written to your folder first, with secrets redacted (best effort). They leave your computer only for your own DataMLS vault, after you approve the computer and sign the bucket's agreement (see above). Traces can still contain code, file contents, paths and secrets that the redaction patterns miss, so **review the data before you share it**. Without DataMLS sync (the default), everything stays local.
 
 ## Generic JSONL (other agents)
 

@@ -71,10 +71,11 @@ def cmd_ingest(args) -> int:
     if not args.quiet:
         for r in rows:
             print(f"{r['agent']} {r['session_id']}: {r['num_steps']} steps, {r['num_turns']} turns")
-    if rows:  # hooks run this detached: send the freshly written files to DataMLS (never raises)
-        from . import datamls
+    if rows:  # hooks run this detached: send the freshly written files where they sync to (never raises)
+        from . import datamls, s3sync
 
         datamls.upload_pass(cfg)
+        s3sync.upload_pass(cfg)
     return 0
 
 
@@ -197,6 +198,11 @@ def cmd_watch(args) -> int:
         up = datamls.upload_pass(config.load())  # never raises; backs off on its own
         if up.get("uploaded") or up.get("status") in ("error", "revoked"):
             print(time.strftime("%Y-%m-%d %H:%M:%S"), "datamls", up, flush=True)
+        from . import s3sync
+
+        up = s3sync.upload_pass(config.load())  # never raises; backs off on its own
+        if up.get("uploaded") or up.get("status") in ("error", "missing_dependency"):
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), "s3", up, flush=True)
         if args.once:
             return 0
         time.sleep(args.interval)
@@ -217,6 +223,9 @@ def cmd_status(args) -> int:
     from . import datamls
 
     print(f"datamls:    {' '.join(datamls.status_line(cfg))}")
+    from . import s3sync
+
+    print(f"s3:         {' '.join(s3sync.status_line(cfg))}")
     if not root.exists():
         print("no sessions yet")
         return 0
@@ -340,31 +349,94 @@ def cmd_disconnect(args) -> int:
     return 0
 
 
-def cmd_upload(args) -> int:
-    from . import datamls
+def cmd_tasks(args) -> int:
+    from . import tasks
 
-    r = datamls.upload_pass(config.load(), force=True)
-    if args.quiet:
-        return 0 if r["status"] in ("ok", "busy") else 1
+    p = lambda x: Path(x).expanduser() if x else None  # noqa: E731
+    if args.action:
+        from . import replay, taskqa
+
+        out = p(args.out) or config.load().out
+        try:
+            all_tasks = tasks.for_review(out)
+        except (ValueError, KeyError, OSError, TypeError) as exc:
+            print(f"Could not read exported tasks: {exc}")
+            return 1
+        selected = [t for t in all_tasks if not args.only or t["instance_id"] == args.only]
+        if args.only and not selected:
+            print(f"No task matches {args.only}")
+            return 1
+        if args.action == "replay" or args.replay:
+            if args.timeout <= 0:
+                print("--timeout must be positive")
+                return 1
+            if not replay.confirm(selected, args.yes):
+                return 1
+            for t in selected:
+                replay.record(t, args.timeout, args.container, args.action == "qa")
+        failed = False
+        if args.action == "qa":
+            for t in selected:
+                failed |= taskqa.record(t) == "fail"
+        tasks.write(out, all_tasks, qa_report=args.action == "qa")
+        return int(failed)
+    return tasks.run(p(args.out), p(args.harbor), args.explain)
+
+
+def cmd_view(args) -> int:
+    from . import viewer
+
+    return viewer.serve(Path(args.out).expanduser() if args.out else None, args.port, open_browser=not args.no_open)
+
+
+def cmd_upload(args) -> int:
+    """Send changed files now, to every place sync is on (DataMLS and/or your S3 bucket)."""
+    from . import datamls, s3sync
+
+    cfg = config.load()
+    ok = True
+    if cfg.upload_to_datamls or not s3sync.enabled(cfg):
+        r = datamls.upload_pass(cfg, force=True)
+        ok &= r["status"] in ("ok", "busy")
+        if not args.quiet:
+            _print_datamls_upload(r)
+    if s3sync.enabled(cfg):
+        r = s3sync.upload_pass(cfg, force=True)
+        ok &= r["status"] in ("ok", "busy")
+        if not args.quiet:
+            st = r["status"]
+            if st == "ok":
+                print(f"s3: uploaded {r['uploaded']}, failed {r['failed']}" + (f", {r['too_big']} too big" if r["too_big"] else ""))
+            elif st == "missing_dependency":
+                print("s3: boto3 isn't installed: run `pipx inject tracetap boto3`")
+            elif st == "paused":
+                print("s3: tracetap is paused (`tracetap resume`)")
+            elif st == "busy":
+                print("s3: another upload is running")
+            else:
+                print(f"s3: upload failed: {r.get('error')}")
+    return 0 if ok else 1
+
+
+def _print_datamls_upload(r: dict) -> None:
     st = r["status"]
     if st == "ok":
-        print(f"uploaded {r['uploaded']}, already there {r['skipped']}, failed {r['failed']}"
+        print(f"datamls: uploaded {r['uploaded']}, already there {r['skipped']}, failed {r['failed']}"
               + (f", {r['changed_during_upload']} changing (next pass)" if r["changed_during_upload"] else ""))
     elif st == "waiting_for_agreement":
-        print(f"DataMLS is waiting for you to sign the bucket's agreement: {r.get('signUrl')}")
+        print(f"datamls: waiting for you to sign the bucket's agreement: {r.get('signUrl')}")
     elif st == "not_connected":
-        print("not connected to DataMLS: run `tracetap connect`")
+        print("datamls: not connected: run `tracetap connect`")
     elif st == "disabled":
-        print("uploads are off (`tracetap configure --datamls` turns them on)")
+        print("nothing to upload to: traces stay on this computer (`tracetap configure --s3 ...` or `--datamls` to sync)")
     elif st == "revoked":
-        print("this device was removed in DataMLS: run `tracetap connect` to pair again")
+        print("datamls: this device was removed in DataMLS: run `tracetap connect` to pair again")
     elif st == "paused":
-        print("tracetap is paused (`tracetap resume`)")
+        print("datamls: tracetap is paused (`tracetap resume`)")
     elif st == "busy":
-        print("another upload is running")
+        print("datamls: another upload is running")
     else:
-        print(f"upload failed: {r.get('error')}")
-    return 0 if st in ("ok", "busy") else 1
+        print(f"datamls: upload failed: {r.get('error')}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -411,8 +483,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--enable", nargs="+", help="start capturing these agents")
     p.add_argument("--disable", nargs="+", help="stop capturing these agents")
     p.add_argument("--json", action="store_true", help="print the agent list as JSON")
-    p.add_argument("--datamls", dest="datamls", action="store_true", default=None, help="send traces to your DataMLS vault (the default)")
-    p.add_argument("--no-datamls", dest="datamls", action="store_false", help="keep traces on this computer only")
+    p.add_argument("--datamls", dest="datamls", action="store_true", default=None, help="also sync traces to your DataMLS vault (off by default; pair with `tracetap connect`)")
+    p.add_argument("--no-datamls", dest="datamls", action="store_false", help="stop syncing to DataMLS")
+    p.add_argument("--s3", metavar="S3_URL", help="also sync traces to your own S3 bucket, e.g. s3://my-bucket/traces/ "
+                   "(credentials from the standard AWS chain; tracetap never stores keys)")
+    p.add_argument("--s3-region", help="the bucket's region (default: from your AWS config)")
+    p.add_argument("--s3-endpoint-url", help="S3-compatible store: R2, MinIO, GCS (https://...)")
+    p.add_argument("--s3-profile", help="AWS profile to use (default: the standard chain)")
+    p.add_argument("--s3-kms-key", help="encrypt with SSE-KMS using this key (default: SSE-S3)")
+    p.add_argument("--no-s3", action="store_true", help="stop syncing to S3")
     p.set_defaults(fn=cmd_configure)
 
     p = sub.add_parser("connect", help="pair this computer with your DataMLS vault (device code)")
@@ -448,6 +527,28 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--once", action="store_true")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_watch)
+
+    p = sub.add_parser("tasks", help="turn sessions into RL tasks (fail→pass checks from your tool runs)")
+    p.add_argument("--out", help="traces folder (default: from the config)")
+    p.add_argument("--harbor", help="also write Harbor / Terminal-Bench task folders here")
+    p.add_argument("--explain", action="store_true", help="say why each other session doesn't qualify")
+    actions = p.add_subparsers(dest="action")
+    for action in ("replay", "qa"):
+        a = actions.add_parser(action, help="run paired controls" if action == "replay" else "audit task quality")
+        a.add_argument("--out", default=argparse.SUPPRESS, help="traces folder")
+        a.add_argument("--only", metavar="INSTANCE_ID")
+        a.add_argument("--yes", action="store_true", help="run the listed commands without prompting")
+        a.add_argument("--timeout", type=int, default=1800, help="seconds per command")
+        a.add_argument("--container", action="store_true", help="use Docker or Podman for replay")
+        if action == "qa":
+            a.add_argument("--replay", action="store_true", help="run controls and repeat solved target checks")
+    p.set_defaults(fn=cmd_tasks)
+
+    p = sub.add_parser("view", help="browse your traces in a local web page (only on this computer)")
+    p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")
+    p.add_argument("--no-open", action="store_true", help="print the link instead of opening the browser")
+    p.add_argument("--out", help="traces folder (default: from the config)")
+    p.set_defaults(fn=cmd_view)
 
     p = sub.add_parser("status", help="summarize what has been captured")
     p.add_argument("--out")
