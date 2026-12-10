@@ -57,6 +57,22 @@ cursor       ✗ not hooked (`tracetap install cursor`) never          never
 
 **It survives restarts.** The hooks live in each agent's own config files, and the watcher is a login service (launchd on macOS, systemd on Linux) that starts again on its own. Restart Cursor once after installing so it loads its hook.
 
+## Browsing your traces
+
+```bash
+tracetap view          # opens your traces in the browser
+```
+
+A local page to read your sessions:
+- **Trajectory:** every prompt, reasoning step, tool call (with its input and output) and reply, grouped by turn, with errors and interruptions marked.
+- **Tool runs:** builds, tests and EDA runs, with their results and artifacts.
+- **Start & outcome:** the repo state the session started from, its commits, and the final diff.
+
+It only reads your Parquet files, and only you can open it:
+- It listens on `127.0.0.1` and needs the one-time link it prints.
+- It refuses requests that don't come from `localhost`.
+- It shows trace content as text, never as HTML.
+
 ## Pausing, storage, turning it off
 
 ```bash

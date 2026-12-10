@@ -349,6 +349,12 @@ def cmd_disconnect(args) -> int:
     return 0
 
 
+def cmd_view(args) -> int:
+    from . import viewer
+
+    return viewer.serve(Path(args.out).expanduser() if args.out else None, args.port, open_browser=not args.no_open)
+
+
 def cmd_upload(args) -> int:
     """Send changed files now, to every place sync is on (DataMLS and/or your S3 bucket)."""
     from . import datamls, s3sync
@@ -487,6 +493,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--once", action="store_true")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_watch)
+
+    p = sub.add_parser("view", help="browse your traces in a local web page (only on this computer)")
+    p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free one)")
+    p.add_argument("--no-open", action="store_true", help="print the link instead of opening the browser")
+    p.add_argument("--out", help="traces folder (default: from the config)")
+    p.set_defaults(fn=cmd_view)
 
     p = sub.add_parser("status", help="summarize what has been captured")
     p.add_argument("--out")
