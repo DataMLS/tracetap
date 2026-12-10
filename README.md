@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner-v3.svg" alt="tracetap: coding-agent sessions captured as Parquet and turned into verified RL tasks" width="100%">
+  <img src="https://raw.githubusercontent.com/DataMLS/tracetap/main/assets/banner-v3.svg" alt="tracetap: coding-agent sessions captured as Parquet and turned into verified RL tasks" width="100%">
 </p>
 
 # tracetap
@@ -13,7 +13,7 @@ It works with Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Antigravity.
 Paste this into your coding agent:
 
 ```text
-Install tracetap from https://github.com/DataMLS/tracetap (read its README) and run `tracetap init`.
+Install tracetap (`pipx install tracetap`; its README is at https://github.com/DataMLS/tracetap) and run `tracetap init`.
 Then configure it with me: if you can invoke slash commands, run `/tracetap configure`. Otherwise run
 `tracetap configure --json`, ask me which folder to save traces in (offer its `output_dir` as the default) and which
 of the listed coding agents to capture (as a checklist or numbered list), then apply my answers with
@@ -177,7 +177,7 @@ Hooks never block or fail the agent. They take a git snapshot, start a detached 
 ## Manual install
 
 ```bash
-pipx install git+https://github.com/DataMLS/tracetap   # or: uv tool install git+https://...
+pipx install tracetap   # or: uv tool install tracetap
 tracetap init                               # adds the /tracetap command to your agents
 tracetap configure                          # choose the folder + agents (hooks them, starts the watcher, backfills)
 tracetap doctor                             # check it's on
