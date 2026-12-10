@@ -41,6 +41,10 @@ API = "/api/agenttap/v1"
 TABLES = ("sessions", "turns", "steps", "tool_runs")
 PATH_RE = re.compile(r"^(sessions|turns|steps|tool_runs)/[a-z0-9][a-z0-9-]{0,39}/\d{4}-\d{2}-\d{2}/[A-Za-z0-9._-]{1,200}\.parquet$")
 MAX_FILE_BYTES = 512 * 1024 * 1024
+# RL tasks made by `tracetap tasks` sit beside the traces and sync with them: tasks/<agent>/<day>/<session>.json
+TASK_RE = re.compile(r"^tasks/[a-z0-9][a-z0-9-]{0,39}/\d{4}-\d{2}-\d{2}/[A-Za-z0-9._-]{1,200}\.json$")
+MAX_TASK_BYTES = 5 * 1024 * 1024
+ACCEPTS_RECHECK_S = 6 * 3600  # how often to ask a server that didn't take task files whether it does now
 BATCH = 100
 AGREEMENT_BACKOFF_S = 600  # waiting for the seller to sign: check again every 10 minutes
 ERROR_BACKOFF_S = 300  # DataMLS unreachable or failing: try again in 5 minutes
@@ -288,16 +292,21 @@ def _lock():
         f.close()
 
 
-def _scan(out: Path, done: dict) -> list[tuple[str, Path, os.stat_result]]:
-    """Files under <out>/<table>/<agent>/<day>/ that changed since DataMLS last got them."""
+def is_task(rel: str) -> bool:
+    return rel.startswith("tasks/")
+
+
+def _scan(out: Path, done: dict, tasks: bool = True) -> list[tuple[str, Path, os.stat_result]]:
+    """Files under <out>/<table>/<agent>/<day>/ that changed since the destination last got them: the Parquet
+    trace files and, with `tasks`, the task files under <out>/tasks/."""
     todo = []
-    for table in TABLES:
+    for table, pattern, valid in [(t, "*/*/*.parquet", PATH_RE) for t in TABLES] + ([("tasks", "*/*/*.json", TASK_RE)] if tasks else []):
         root = out / table
         if not root.is_dir():
             continue
-        for p in sorted(root.glob("*/*/*.parquet")):
+        for p in sorted(root.glob(pattern)):
             rel = p.relative_to(out).as_posix()
-            if not PATH_RE.match(rel):
+            if not valid.match(rel):
                 continue
             try:
                 st = p.stat()
@@ -311,7 +320,24 @@ def _scan(out: Path, done: dict) -> list[tuple[str, Path, os.stat_result]]:
 
 
 def pending_count(cfg: config.Config) -> int:
-    return len(_scan(cfg.out, _read_json(_uploads_path())))
+    return len(_scan(cfg.out, _read_json(_uploads_path()), tasks=bool(load_status().get("acceptsTasks"))))
+
+
+def _accepts_tasks(cfg: config.Config, token: str) -> bool:
+    """Does this DataMLS server take task files? It says so in GET /status (`accepts`). Servers from before
+    tasks existed don't, and refuse a whole batch that has one, so ask first. The answer is remembered: a yes
+    for good, a no for a few hours. Never raises: an unreachable server counts as "not now"."""
+    st = load_status()
+    if st.get("acceptsTasks"):
+        return True
+    if time.time() - st.get("acceptsCheckedAt", 0) < ACCEPTS_RECHECK_S:
+        return False
+    try:
+        yes = "tasks" in (_request(cfg, "GET", "/status", token=token, timeout=10).get("accepts") or [])
+    except (ApiError, NetworkError):
+        return False
+    _set_status(acceptsTasks=yes, acceptsCheckedAt=time.time())
+    return yes
 
 
 def _sha256(p: Path) -> str:
@@ -359,11 +385,14 @@ def _upload_locked(cfg: config.Config, creds: dict) -> dict:
     counts = {"uploaded": 0, "skipped": 0, "failed": 0, "changed_during_upload": 0}
     token = creds["token"]
     todo = _scan(cfg.out, done)
+    if any(is_task(rel) for rel, _, _ in todo) and not _accepts_tasks(cfg, token):
+        counts["tasks_waiting"] = sum(1 for rel, _, _ in todo if is_task(rel))  # they stay here until the server takes them
+        todo = [x for x in todo if not is_task(x[0])]
     try:
         for i in range(0, len(todo), BATCH):
             batch = []
             for rel, p, st in todo[i : i + BATCH]:
-                if st.st_size > MAX_FILE_BYTES or st.st_size == 0:
+                if st.st_size > (MAX_TASK_BYTES if is_task(rel) else MAX_FILE_BYTES) or st.st_size == 0:
                     counts["skipped"] += 1
                     continue
                 try:

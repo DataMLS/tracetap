@@ -10,7 +10,8 @@ Each pass uploads the Parquet files that changed since the last one, to
     <prefix><computer>/<table>/<agent>/<YYYY-MM-DD>/<file>.parquet
 
 the same layout as the local folder (and as DataMLS). A session that grows replaces its earlier copy; turn on
-versioning on the bucket to keep every copy.
+versioning on the bucket to keep every copy. RL tasks made by `tracetap tasks` go with them, to
+<prefix><computer>/tasks/<agent>/<YYYY-MM-DD>/<session>.json.
 
 Security:
 - tracetap never stores AWS credentials. It uses the standard AWS chain (environment, `s3_profile` or the default
@@ -37,7 +38,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import config
-from .datamls import MAX_FILE_BYTES, _read_json, _scan, _write_json, device_name
+from .datamls import MAX_FILE_BYTES, MAX_TASK_BYTES, _read_json, _scan, _write_json, device_name, is_task
 
 ERROR_BACKOFF_S = 300  # the bucket can't be reached or refuses: try again in 5 minutes
 CONTENT_TYPE = "application/vnd.apache.parquet"
@@ -191,13 +192,13 @@ def _upload_locked(cfg: config.Config) -> dict:
         return {"status": "missing_dependency"}
     last_error = None
     for rel, p, st in todo:
-        if st.st_size > MAX_FILE_BYTES:
+        if st.st_size > (MAX_TASK_BYTES if is_task(rel) else MAX_FILE_BYTES):
             counts["too_big"] += 1
             continue
         data = p.read_bytes()
         digest = hashlib.sha256(data).digest()
         try:
-            client.put_object(Bucket=bucket, Key=key_for(cfg, rel), Body=data, ContentType=CONTENT_TYPE,
+            client.put_object(Bucket=bucket, Key=key_for(cfg, rel), Body=data, ContentType="application/json" if is_task(rel) else CONTENT_TYPE,
                               ChecksumSHA256=base64.b64encode(digest).decode(), **_put_args(cfg))
         except Exception as e:
             counts["failed"] += 1

@@ -94,7 +94,10 @@ Tasks use SWE-bench's field names (`instance_id`, `repo`, `base_commit`, `proble
 - `quality` flags a prompt that contains part of the fix, and a diff in which tracetap redacted a secret.
 - The Harbor environment rebuilds the start state with its git history sealed, so the fix can't be read from `.git`.
 
-Tasks are written inside your traces folder, so they sync only where your traces sync.
+Tasks are written inside your traces folder and sync only where your traces sync:
+
+- **Your S3 bucket:** to `<prefix><computer>/tasks/<agent>/<YYYY-MM-DD>/<session>.json`.
+- **DataMLS:** into the same day's dataset as the traces, once your DataMLS server accepts task files. Until then they wait on your computer, and your traces upload as usual.
 
 ## Pausing, storage, turning it off
 

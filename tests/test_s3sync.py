@@ -124,3 +124,14 @@ def test_configure_checks_before_turning_on(env, fake, monkeypatch, capsys):
     assert main(["configure", "--s3", "s3://other-bucket/x"]) == 1
     assert "NOT turned on" in capsys.readouterr().out and config.load().s3_url == "s3://my-bucket/traces/"
     assert main(["configure", "--no-s3"]) == 0 and config.load().s3_url == ""
+
+
+def test_task_files_sync_too(env, fake):
+    _file(env)
+    _file(env, "tasks/cursor/2026-12-09/s1.json", b'{"instance_id": "tt-1"}')
+    _on()
+    assert s3sync.upload_pass(config.load())["uploaded"] == 2
+    by_key = {p["Key"]: p for p in fake.puts}
+    task = by_key["traces/My-Mac/tasks/cursor/2026-12-09/s1.json"]
+    assert task["ContentType"] == "application/json" and task["ServerSideEncryption"] == "AES256"
+    assert by_key[f"traces/My-Mac/{PATH}"]["ContentType"] == "application/vnd.apache.parquet"

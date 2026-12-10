@@ -25,6 +25,7 @@ class FakeDataMLS:
         self.token_responses: list[tuple[int, dict]] = []
         self.covered = True
         self.revoked = False
+        self.accepts_tasks = False  # a server from before task files existed, unless a test says otherwise
         self.stored: dict[str, str] = {}  # path -> sha256 the vault has
         self.s3: dict[str, bytes] = {}
         self.requests: list[str] = []
@@ -47,7 +48,8 @@ class FakeDataMLS:
                 if self.path == f"{API}/status":
                     if not self._authed():
                         return
-                    return self._json(200, {"account": "mac", "covered": fake.covered, "bucket": {"id": "b1", "name": "My data"}})
+                    extra = {"accepts": ["traces", "tasks"]} if fake.accepts_tasks else {}
+                    return self._json(200, {"account": "mac", "covered": fake.covered, "bucket": {"id": "b1", "name": "My data"}, **extra})
                 self._json(404, {"error": "no"})
 
             def _authed(self):
@@ -78,12 +80,15 @@ class FakeDataMLS:
                         return self._json(409, {"code": "agreement_required", "error": "Sign first.", "signUrl": f"{fake.base}/app/data/b1"})
                     ups = []
                     for f in data["files"]:
-                        assert datamls.PATH_RE.match(f["path"]) and f["size"] > 0
+                        task = bool(datamls.TASK_RE.match(f["path"]))
+                        if task and not fake.accepts_tasks:  # as the older server does: it refuses the whole batch
+                            return self._json(400, {"error": f"Not an agenttap file path: {f['path']}"})
+                        assert (task or datamls.PATH_RE.match(f["path"])) and f["size"] > 0
                         if fake.stored.get(f["path"]) == f["sha256"]:
                             ups.append({"path": f["path"], "skip": True})
                         else:
-                            ups.append({"path": f["path"], "url": f"{fake.base}/s3",
-                                        "fields": {"key": f["path"], "Content-Type": "application/vnd.apache.parquet", "Policy": "p"}})
+                            ctype = "application/json" if task else "application/vnd.apache.parquet"
+                            ups.append({"path": f["path"], "url": f"{fake.base}/s3", "fields": {"key": f["path"], "Content-Type": ctype, "Policy": "p"}})
                     return self._json(200, {"uploads": ups})
                 if self.path == f"{API}/files/complete":
                     done, failed = [], []
@@ -104,7 +109,7 @@ class FakeDataMLS:
                 names = [p.get_param("name", header="content-disposition") for p in parts]
                 assert names[-1] == "file", "the file must be the last field"
                 fields = {n: p.get_content() for n, p in zip(names[:-1], parts[:-1])}
-                assert fields["Content-Type"] == "application/vnd.apache.parquet" and fields["Policy"] == "p"
+                assert fields["Content-Type"] in ("application/vnd.apache.parquet", "application/json") and fields["Policy"] == "p"
                 fake.s3[fields["key"]] = parts[-1].get_payload(decode=True)
                 self.send_response(204)
                 self.end_headers()
@@ -261,3 +266,41 @@ def test_configure_json_and_doctor(fake, env, capsys):
     assert 'datamls       ✓ mac → bucket "My data"' in capsys.readouterr().out
     assert main(["disconnect"]) == 0
     assert "remove \"mac\"" in capsys.readouterr().out and datamls.load_creds() is None
+
+
+TASK = "tasks/claude-code/2026-05-01/s1.json"
+
+
+def _task(env, rel=TASK, data=b'{"instance_id": "tt-1", "source": "tracetap"}'):
+    return _file(env, rel, data)
+
+
+def test_task_files_wait_for_a_server_that_takes_them(fake, env):
+    _pair(fake)
+    _file(env)
+    _task(env)
+    r = datamls.upload_pass(config.load())
+    assert (r["status"], r["uploaded"], r["tasks_waiting"]) == ("ok", 1, 1)  # the trace went; the task stays here
+    assert TASK not in fake.s3 and PATH in fake.s3
+    assert datamls.pending_count(config.load()) == 0  # not shown as pending: nothing can be done about it yet
+    asked = fake.requests.count(f"GET {API}/status")
+    datamls.upload_pass(config.load())
+    assert fake.requests.count(f"GET {API}/status") == asked  # asked once, not on every pass
+    # the server is upgraded; after the recheck interval tracetap asks again and sends the task
+    fake.accepts_tasks = True
+    datamls._set_status(acceptsCheckedAt=0)
+    r = datamls.upload_pass(config.load())
+    assert r["uploaded"] == 1 and "tasks_waiting" not in r and json.loads(fake.s3[TASK])["instance_id"] == "tt-1"
+
+
+def test_task_files_upload_with_the_traces(fake, env):
+    fake.accepts_tasks = True
+    _pair(fake)
+    _file(env)
+    _task(env)
+    r = datamls.upload_pass(config.load())
+    assert (r["status"], r["uploaded"]) == ("ok", 2) and set(fake.s3) == {PATH, TASK}
+    assert datamls.upload_pass(config.load())["uploaded"] == 0  # unchanged: not sent again
+    _task(env, "tasks/claude-code/2026-05-01/../../../etc.json")  # resolves outside tasks/<agent>/<day>/: never matched
+    _file(env, "tasks/Claude/2026-05-01/s2.json", b"{}")  # not a valid agent name
+    assert datamls.upload_pass(config.load())["uploaded"] == 0
