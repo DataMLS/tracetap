@@ -98,7 +98,7 @@
 
     const panes = {
       trajectory: () => renderTrajectory(d),
-      runs: () => renderRuns(d.tool_runs),
+      runs: () => renderRuns(d.tool_runs, cutOff(d)),
       outcome: () => renderOutcome(s),
     };
     const tabs = [["trajectory", "Trajectory", d.steps.length], ["runs", "Tool runs", d.tool_runs.length], ["outcome", "Start & outcome", commits.length || null]];
@@ -114,6 +114,19 @@
     show("trajectory");
   }
 
+  const isInterrupt = (text) => /\[Request interrupted by user|turn_aborted/.test(text || "");
+
+  // Tool calls that never finished: the last one of a turn that was interrupted (or that the next turn's
+  // interrupt notice ended). Their result says nothing, so they aren't shown as ok.
+  function cutOff(d) {
+    const first = new Map();
+    for (const st of d.steps) if (st.kind === "user_message" && !first.has(st.turn_index)) first.set(st.turn_index, st.text);
+    const ended = new Set(d.turns.filter((t) => t.interrupted || isInterrupt(first.get(t.turn_index + 1))).map((t) => t.turn_index));
+    const last = new Map();
+    for (const st of d.steps) if (st.kind === "tool_call" && ended.has(st.turn_index)) last.set(st.turn_index, st.tool_call_id);
+    return new Set(last.values());
+  }
+
   function toolLabel(st) {
     let input = st.tool_input;
     try { const o = JSON.parse(input); input = o.command || o.cmd || o.file_path || o.path || o.pattern || o.query || input; } catch {}
@@ -122,6 +135,7 @@
 
   function renderTrajectory(d) {
     const results = new Map(d.steps.filter((x) => x.kind === "tool_result" && x.tool_call_id).map((x) => [x.tool_call_id, x]));
+    const cut = cutOff(d);
     const turns = new Map(d.turns.map((t) => [t.turn_index, t]));
     const byTurn = new Map();
     for (const st of d.steps) {
@@ -142,13 +156,15 @@
           t.interrupted ? h("span", { class: "badge warn", text: "interrupted (Esc)" }) : null,
           (t.commits || []).length ? h("span", { class: "badge ok", text: `${t.commits.length} commit${t.commits.length > 1 ? "s" : ""}` }) : null,
           h("span", { class: "line" })));
-      for (const st of steps) turn.append(renderStep(st, results));
+      for (const st of steps) turn.append(renderStep(st, results, cut));
       wrap.append(turn);
     }
     return wrap;
   }
 
-  function renderStep(st, results) {
+  function renderStep(st, results, cut) {
+    if (st.kind === "user_message" && isInterrupt(st.text))
+      return h("div", { class: "notice" }, h("span", { class: "badge warn", text: "You interrupted (Esc)" }));
     if (st.kind === "user_message" || st.kind === "user_command")
       return h("div", { class: "step user" }, h("div", { class: "k", text: st.kind === "user_command" ? "You · command" : "You" }), h("div", { class: "txt", text: st.text || "" }));
     if (st.kind === "reasoning") {
@@ -164,7 +180,8 @@
         h("div", { class: "bar", onclick: () => card.classList.toggle("open") },
           h("span", { class: "chev", text: "▶" }), h("span", { class: "name", text: st.tool_name || "tool" }),
           h("span", { class: "cmd", text: toolLabel(st) }),
-          err ? h("span", { class: "badge err", text: "error" }) : res ? h("span", { class: "badge ok", text: "ok" }) : null),
+          cut.has(st.tool_call_id) ? h("span", { class: "badge warn", text: "interrupted" })
+            : err ? h("span", { class: "badge err", text: "error" }) : res ? h("span", { class: "badge ok", text: "ok" }) : null),
         h("div", { class: "body" },
           h("pre", { class: "in", text: input }),
           res ? h("pre", { class: `out${err ? " err" : ""}`, text: res.tool_output || res.text || "(no output)" }) : null));
@@ -175,7 +192,7 @@
     return h("div", { class: "step" }, h("div", { class: "k", text: st.model ? `Assistant · ${st.model}` : "Assistant" }), h("div", { class: "txt", text: st.text || "" }));
   }
 
-  function renderRuns(runs) {
+  function renderRuns(runs, cut) {
     if (!runs.length) return h("div", { class: "note", text: "No build, test or EDA runs in this session." });
     const cat = { eda: "badge", test: "badge ok", build: "badge gray", scheduler: "badge warn" };
     return h("table", {},
@@ -185,7 +202,7 @@
         h("td", {}, h("span", { class: cat[r.category] || "badge gray", text: r.category || "?" })),
         h("td", { class: "mono" }, r.command || "", (r.tool_versions || []).length ? h("div", { class: "arts", text: r.tool_versions.map((v) => (typeof v === "string" ? v : `${v.tool} ${v.version || ""}`.trim())).join(" · ") }) : null),
         h("td", { text: fmtDur(r.duration_s) }),
-        h("td", {}, r.exit_code != null
+        h("td", {}, cut.has(r.tool_call_id) ? h("span", { class: "badge warn", text: "interrupted" }) : r.exit_code != null
           ? h("span", { class: r.exit_code ? "badge err" : "badge ok", text: String(r.exit_code) })
           : h("span", { class: r.is_error ? "badge err" : "badge ok", text: r.is_error ? "failed" : "ok" })),
         h("td", {}, (r.artifacts || []).length
