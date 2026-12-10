@@ -123,14 +123,27 @@ def _checks(task):
             yield i, check, i < len(task["FAIL_TO_PASS"])
 
 
-def _program(cmd):
+_BUILTINS = {"cd", "pushd", "popd", "export", "set", "unset", "source", ".", "echo", "printf", "test", "[", "[[", "true",
+             "false", "exit", "return", "eval", "wait", "if", "then", "else", "fi", "for", "do", "done", "while", "!", "{", "}"}
+
+
+def _programs(cmd):
+    """Every program a command line runs (`cd fpga && vivado ...` -> ["vivado"]), shell builtins left out."""
+    found = []
     for _, argv in toolruns._simple_commands(cmd):
-        if not argv:
+        if not argv or argv[0] in _BUILTINS:
             continue
-        if argv[0] not in toolruns._WRAPPERS:
-            return argv[0]
-        return next((prog for prog, _ in toolruns._programs(argv)), argv[0])
-    return None
+        prog = argv[0]
+        if prog in toolruns._WRAPPERS:
+            prog = next((p for p, _ in toolruns._programs(argv)), None)
+        if prog and prog not in _BUILTINS and prog not in found:
+            found.append(prog)
+    return found
+
+
+def _program(cmd):
+    """The first program of a command line, or None."""
+    return next(iter(_programs(cmd)), None)
 
 
 def _observe(runner, cwd, index, cmd, expected, timeout):
@@ -166,12 +179,15 @@ def replay(task, runner=None, timeout=1800, repeat=False):
             for phase in ("start", "solved"):
                 with runner.workdir(task, base, timeout, phase == "solved") as cwd:
                     for _, c, _ in checks:
-                        tool = _program(c["cmd"])
-                        if tool and not runner.available(cwd, tool, timeout):
-                            raise MissingTool(tool)
+                        for tool in _programs(c["cmd"]):
+                            if not runner.available(cwd, tool, timeout):
+                                raise MissingTool(tool)
                     for i, c, f2p in checks:
                         expected = "fail" if phase == "start" and f2p else "pass"
-                        result[phase].append(_observe(runner, cwd, i, c["cmd"], expected, timeout))
+                        row = _observe(runner, cwd, i, c["cmd"], expected, timeout)
+                        if row["exit_code"] == 127:  # the shell's "command not found": not a real failure of the check
+                            raise MissingTool(f"a command in `{c['cmd']}` wasn't found")
+                        result[phase].append(row)
                     if phase == "solved" and repeat:
                         result["repeat"] = [_observe(runner, cwd, i, c["cmd"], "pass", timeout) for i, c, f2p in checks if f2p]
         result["verdict"] = _verdict(result)

@@ -145,3 +145,15 @@ def test_cli_consent_persistence_and_invalidation(env, repo, capsys, monkeypatch
     q = json.loads(path.read_text())["quality"]
     assert not q["replayed"] and "replay" not in q and "qa" not in q
     assert (out / "tasks/qa.jsonl").read_text() == ""
+
+
+def test_every_program_of_a_compound_command_must_exist(env):
+    assert replay._programs("cd fpga && vivado -mode batch -source impl.tcl") == ["vivado"]
+    assert replay._programs("FOO=1 make sim | tee log; pytest -q") == ["make", "tee", "pytest"]
+
+
+def test_command_not_found_is_a_missing_tool_not_a_failing_check(task, monkeypatch):
+    monkeypatch.setattr(replay.LocalRunner, "available", lambda self, cwd, tool, timeout: True)  # found, but what it calls isn't
+    task["FAIL_TO_PASS"] = [{"cmd": "no-such-tool-anywhere --version", "category": "test"}]
+    r = replay.replay(task, timeout=30)
+    assert r["verdict"] == "toolchain_missing" and "wasn't found" in r["message"] and not r["solved"]
