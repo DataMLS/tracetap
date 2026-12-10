@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg?v=2" alt="tracetap: coding-agent sessions captured as Parquet and compiled into verified Harbor RL tasks" width="100%">
+  <img src="assets/banner-v2.svg" alt="tracetap: coding-agent sessions captured as Parquet and compiled into verified Harbor RL tasks" width="100%">
 </p>
 
 # tracetap
