@@ -105,7 +105,7 @@ def load_session(out: Path, agent: str, day: str, file: str) -> dict | None:
 
 
 def _pretty(p: Path) -> str:
-    """The folder as the user would type it: ~/agent-traces rather than /Users/me/agent-traces."""
+    """The folder as the user would type it: ~/.tracetap/traces rather than /Users/me/.tracetap/traces."""
     try:
         return "~/" + p.resolve().relative_to(Path.home().resolve()).as_posix()
     except ValueError:

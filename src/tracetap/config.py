@@ -60,9 +60,13 @@ def state_dir() -> Path:
     return p
 
 
+DEFAULT_OUT = "~/.tracetap/traces"
+LEGACY_OUT = "~/agent-traces"  # the default before 0.2
+
+
 @dataclass
 class Config:
-    output_dir: str = "~/agent-traces"
+    output_dir: str = DEFAULT_OUT  # with tracetap's own files (state, logs) beside it in ~/.tracetap
     enabled: bool = True  # `tracetap pause` / `tracetap resume`
     max_output_gb: float = 0  # stop writing once the output folder reaches this size (0 = no limit)
     agents: list[str] = field(default_factory=lambda: list(ALL_AGENTS))
@@ -93,6 +97,8 @@ class Config:
 def load() -> Config:
     cfg = Config()
     p = config_path()
+    if not p.exists() and (Path(LEGACY_OUT).expanduser() / "sessions").is_dir():
+        cfg.output_dir = LEGACY_OUT  # captured before the default moved, and never configured: keep using it
     if p.exists():
         data = tomllib.loads(p.read_text())
         for k, v in data.items():

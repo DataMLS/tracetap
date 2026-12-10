@@ -22,7 +22,7 @@ DataMLS vault (default no). Only if I say yes, run `tracetap connect --json --no
 after I approve run `tracetap connect --wait --json`. Finally show me `tracetap doctor`.
 ```
 
-Setup asks you three things: where to save traces (default `~/agent-traces`), which coding agents to capture, and, optionally, whether to also sync traces to your own S3 bucket or your DataMLS vault (no by default: traces stay on your computer). It then hooks the agents you picked, starts the background watcher, backfills your history and, only if you said yes, pairs this computer with DataMLS. Agents with a picker, like Claude Code, show a form with checkboxes; others, like Codex, ask in chat.
+Setup asks you three things: where to save traces (default `~/.tracetap/traces`), which coding agents to capture, and, optionally, whether to also sync traces to your own S3 bucket or your DataMLS vault (no by default: traces stay on your computer). It then hooks the agents you picked, starts the background watcher, backfills your history and, only if you said yes, pairs this computer with DataMLS. Agents with a picker, like Claude Code, show a form with checkboxes; others, like Codex, ask in chat.
 
 To change these later, type `/tracetap configure` in your agent (Codex: `/prompts:tracetap configure`) or run `tracetap configure` in a terminal.
 
@@ -32,7 +32,7 @@ Traces are written to your folder, with secrets redacted, and by default never l
 
 ```bash
 tracetap configure                         # asks for the folder, then lists your agents to toggle
-tracetap configure --out ~/agent-traces --only claude-code,cursor
+tracetap configure --out ~/.tracetap/traces --only claude-code,cursor
 tracetap configure --enable codex          # or --disable codex
 ```
 
@@ -212,16 +212,16 @@ Each file is rewritten atomically whenever its session grows, so re-running is i
 
 ```sql
 -- duckdb
-select agent, count(*), sum(num_tool_calls) from '~/agent-traces/sessions/**/*.parquet' group by 1;
+select agent, count(*), sum(num_tool_calls) from '~/.tracetap/traces/sessions/**/*.parquet' group by 1;
 
 -- (prompt, response, user's next message) triples for reward modelling
 select user_prompt, assistant_response, next_user_message, interrupted, num_tool_errors
-from '~/agent-traces/turns/**/*.parquet' where next_user_message is not null;
+from '~/.tracetap/traces/turns/**/*.parquet' where next_user_message is not null;
 ```
 
 ```python
 import pandas as pd
-steps = pd.read_parquet("~/agent-traces/steps")   # pyarrow reads the whole tree
+steps = pd.read_parquet("~/.tracetap/traces/steps")   # pyarrow reads the whole tree
 ```
 
 ### `steps` (the trajectory)
@@ -254,7 +254,7 @@ For git this is read from the repo's reflog when the session is ingested, so it 
 ```sql
 -- which sessions produced this commit?
 select s.session_id, s.agent, c.turn_index
-from '~/agent-traces/sessions/**/*.parquet' s, unnest(s.session_commits) as t(c)
+from '~/.tracetap/traces/sessions/**/*.parquet' s, unnest(s.session_commits) as t(c)
 where s.repo_id = 'github.com/datamls/tracetap' and c.revision = '6d91099...';
 ```
 
@@ -272,7 +272,7 @@ One row per shell command whose program is a test runner (pytest, cargo/go test,
 `~/.config/tracetap/config.toml` (written by `tracetap init`):
 
 ```toml
-output_dir = "/Users/me/agent-traces"
+output_dir = "/Users/me/.tracetap/traces"
 enabled = true           # false = paused (tracetap pause / resume)
 max_output_gb = 0        # stop writing at this size (0 = no limit)
 disabled_agents = []     # e.g. ["cursor"] to never capture an agent

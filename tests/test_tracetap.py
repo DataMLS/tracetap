@@ -15,6 +15,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("TRACETAP_OUT", str(tmp_path / "out"))
     monkeypatch.setenv("TRACETAP_SERVICE_DIR", str(tmp_path / "services"))  # never touch real launchd/systemd
     monkeypatch.setenv("TRACETAP_NO_BACKFILL", "1")
+    monkeypatch.setattr(config, "LEGACY_OUT", str(tmp_path / "old-default"))  # not this machine's ~/agent-traces
     for var, sub in (("CURSOR_USER_DIR", "cursor-user"), ("CURSOR_HOME", "cursor-home"), ("CLAUDE_CONFIG_DIR", "claude"), ("CODEX_HOME", "codex"), ("GEMINI_HOME", "gemini"),
                      ("OPENCODE_DATA_DIR", "opencode"), ("ANTIGRAVITY_HOME", "agy"), ("XDG_CONFIG_HOME", "xdg")):
         monkeypatch.setenv(var, str(tmp_path / sub))
@@ -358,7 +359,7 @@ def test_configure(env, capsys, monkeypatch):
     (env / "codex").mkdir()
     assert main(["configure", "--json"]) == 0
     info = json.loads(capsys.readouterr().out)
-    assert info["output_dir_chosen"] is False and info["output_dir"].endswith("agent-traces")
+    assert info["output_dir_chosen"] is False and info["output_dir"].endswith(".tracetap/traces")
     rows = {r["agent"]: r for r in info["agents"]}
     assert rows["claude-code"]["installed_on_machine"] and not rows["cursor"]["installed_on_machine"]
     assert all(r["selected"] for r in rows.values())  # default: everything selected
@@ -407,3 +408,12 @@ def test_doctor_watcher_heartbeat(env):
     assert mark == doctor.OK and "pid 123" in msg  # no launchctl needed
     hb.write_text(json.dumps({"pid": 123, "last_beat": time.time() - 3600}))
     assert doctor._watcher()[0] in (doctor.BAD, doctor.WARN)  # stale heartbeat
+
+
+def test_default_folder_and_the_old_default(env, monkeypatch):
+    monkeypatch.delenv("TRACETAP_OUT")
+    assert config.load().output_dir == "~/.tracetap/traces"
+    (env / "old-default" / "sessions").mkdir(parents=True)  # traces captured under the old default, never configured
+    assert config.load().out == env / "old-default"
+    config.save(config.Config())  # once configured, the config decides
+    assert config.load().output_dir == "~/.tracetap/traces"
