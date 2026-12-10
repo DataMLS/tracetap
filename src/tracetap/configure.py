@@ -27,6 +27,7 @@ LABELS = {
     "cursor": "Cursor",
     "gemini-cli": "Gemini CLI",
     "opencode": "OpenCode",
+    "pi": "Pi",
     "antigravity": "Antigravity",
 }
 

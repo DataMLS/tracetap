@@ -19,6 +19,7 @@ from .adapters.codex import codex_home
 from .adapters.cursor import cursor_db
 from .adapters.gemini_cli import gemini_home
 from .adapters.opencode import opencode_data
+from .adapters.pi import pi_home, pi_sessions
 from .install import MARK, cursor_hooks_file, watcher_unit_path
 
 OK, WARN, BAD, OFF = "✓", "!", "✗", "-"
@@ -144,6 +145,8 @@ def agent_rows() -> list[tuple[str, bool, str, str | None]]:
     rows.append(("gemini-cli", (gemini_home() / "tmp").exists(), "hooks in ~/.gemini/settings.json", _hook_cmd(_text(gemini_home() / "settings.json"))))
     oc_plugin = next((p for p in (Path(os.environ.get("XDG_CONFIG_HOME", "~/.config")).expanduser() / "opencode" / d / "tracetap.js" for d in ("plugin", "plugins")) if p.exists()), None)
     rows.append(("opencode", opencode_data().exists(), "plugin in ~/.config/opencode", "plugin" if oc_plugin else None))
+    rows.append(("pi", pi_sessions().exists() or pi_home().exists(), "extension in ~/.pi/agent/extensions",
+                 "extension" if (pi_home() / "extensions" / "tracetap.ts").exists() else None))
     rows.append(("antigravity", bool(antigravity_dirs()), "no hook API: watcher only", "watcher"))
 
     return rows
